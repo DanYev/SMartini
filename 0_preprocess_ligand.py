@@ -18,6 +18,7 @@ from openmmforcefields.generators import SMIRNOFFTemplateGenerator
 from rdkit import Chem
 from smartini.config import CFG
 from smartini.io import ensure_ligand_sdf
+from smartini.partitioning import get_canonical_atom_rings
 
 logger = logging.getLogger(__name__)
 smartini.setup_logging(level=logging.INFO)
@@ -63,8 +64,7 @@ def print_ligand_info(sdf_path: Path, ligand_name: str) -> None:
     charge        = Chem.GetFormalCharge(mol)
 
     # --- Ring information -------------------------------------
-    ring_info = mol.GetRingInfo()
-    rings     = ring_info.AtomRings()   # tuple of tuples of atom indices
+    rings = get_canonical_atom_rings(mol)   # tuple of tuples of atom indices
 
     # Build the ring-listing lines
     ring_lines: list[str] = []
