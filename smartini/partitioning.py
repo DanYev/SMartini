@@ -28,6 +28,20 @@ def sort_nested(lst):
     """Sort a nested list of lists."""
     return sorted([sorted(sublist) for sublist in lst])
 
+
+def get_canonical_atom_rings(molecule):
+    """Return RDKit atom rings in a deterministic, version-independent order.
+
+    RDKit's ``GetRingInfo().AtomRings()`` does not guarantee a stable ring
+    ordering across releases (for example, after the switch to
+    RingDecomposerLib). Sorting by ``(-len(ring), sorted(ring))`` places the
+    largest rings (such as porphyrin/chlorin macrocycles) first and breaks ties
+    by lowest atom indices, while preserving the cyclic atom traversal order
+    within each ring tuple.
+    """
+    rings = molecule.GetRingInfo().AtomRings()
+    return tuple(sorted(rings, key=lambda r: (-len(r), sorted(r))))
+
 #############################################################################
 ### GRAPH FUNCTIONS ###
 #############################################################################
@@ -103,7 +117,7 @@ def split_into_fragments(molecule):
 
     def fuse_rings(molecule):
         rings = [
-            set(ring) for ring in molecule.GetRingInfo().AtomRings() 
+            set(ring) for ring in get_canonical_atom_rings(molecule)
             if len(ring) < CFG.max_ring_len
         ]
         overlaps = []
@@ -213,7 +227,7 @@ def split_into_fragments(molecule):
         raise ValueError(f"Error in fragment generation: {missing_atoms} atoms are missing from the fragments. Check your fragments. Fragments: {fragments}")
     frag_ranks_list = [[ranks[a] for a in frag] for frag in fragments]
 
-    initial_rings = molecule.GetRingInfo().AtomRings()
+    initial_rings = get_canonical_atom_rings(molecule)
     # TODO add assert
     assert_rings_fused_correctly(rings, initial_rings)
 
@@ -335,16 +349,19 @@ def map_fragment(fragment, atoms, bonds, initial_rings, dtype=np.int32):
 
     def find_mappings_from_degree(anchors_combs, fragment):
         """Find mappings based on the degree of the atoms in the fragment."""
+        degree_mappings = []
+        fragment_set = set(fragment)
         for anchors in anchors_combs:
             if len(anchors) > len(fragment) // 2:
                 continue
             mapping = [[int(i)] + ha_neis[int(i)] for i in anchors]
             no_mapping = [] # NO OVERLAP
             mapping_flat = flat_set(mapping)
-            all_atoms_are_covered = set(fragment).issubset(mapping_flat)
+            all_atoms_are_covered = fragment_set.issubset(mapping_flat)
             if not all_atoms_are_covered:
                 continue
             n = len(mapping)
+            complete = True
             for i in range(n):
                 bead = mapping[i]
                 anchor = anchors[i]
@@ -358,10 +375,11 @@ def map_fragment(fragment, atoms, bonds, initial_rings, dtype=np.int32):
                 if len(new_bead) >= 2:
                     no_mapping.append(new_bead) 
                     continue
+                complete = False
                 break
-            if no_mapping:
-                mappings.append(no_mapping)
-        return mappings
+            if complete and no_mapping and fragment_set.issubset(flat_set(no_mapping)):
+                degree_mappings.append(no_mapping)
+        return degree_mappings
 
     def filter_out_non_symmetrizable_mappings(mappings, ring):
         """Filter out mappings that cannot be symmetrized across the specified ring."""

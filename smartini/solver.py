@@ -316,7 +316,7 @@ class CG_molecule:
             aa_coords.append(coord)
         
         # Get ring atoms (systems of joined rings)
-        rings = self.molecule.GetRingInfo().AtomRings()
+        rings = partitioning.get_canonical_atom_rings(self.molecule)
         ring_systems = []
         for ring in rings:
             ring_atoms = set(ring)
@@ -329,7 +329,7 @@ class CG_molecule:
                     new_systems.append(system)
             new_systems.append(ring_atoms)
             ring_systems = new_systems
-        ring_atoms = [list(ring) for ring in ring_systems]
+        ring_atoms = sorted(sorted(ring) for ring in ring_systems)
         ring_atoms_flat = list(chain.from_iterable(ring_atoms))
         
         # Check if molecule is aromatic
@@ -432,7 +432,7 @@ class CG_molecule:
             return [mapping_1, mapping_2]
 
         molecule = self.molecule
-        rings = molecule.GetRingInfo().AtomRings()
+        rings = partitioning.get_canonical_atom_rings(molecule)
         rings_to_symmetrize = [rings[i] for i in CFG.symmetrize_rings] if CFG.symmetrize_rings else []
         # go thru each ring
         sym_mappings = [mapping]
