@@ -15,7 +15,7 @@ All settings (lambda schedule, simulation lengths, wet vs. dry octanol, SLURM op
 
 ### 0. Prepare reusable Martini 3 solvent boxes (one-time)
 ```bash
-python metrics/0_prep_solvents.py
+python metrics/free_energy/0_prep_solvents.py
 ```
 Creates `metrics/work/solvents/water_box.gro` and equilibrated `wet_octanol_box.gro`.
 
@@ -38,26 +38,23 @@ python metrics/submit_fit_batches.py --require-aamd --skip-completed
 ```
 Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`.
 
-*(Alternatively, for quick initial-CG-only runs without AA fitting, `python metrics/1_cg_molecules.py` and `python metrics/2_setup_fe.py` still work standalone.)*
+*(Alternatively, for quick initial-CG-only runs without AA fitting, `python metrics/free_energy/1_cg_molecules.py` and `python metrics/free_energy/2_setup_fe.py` still work standalone.)*
 
-### 3. Run water vs. octanol free energy calculations in CPU batches
+### 3. Run water vs. octanol free energy calculations in CPU batches (max-throughput defaults)
 ```bash
-# Preview FE batches of n=5 molecules (uses AA-fitted <MOL_ID>.itp automatically)
+# Preview FE batches of n=20 molecules (7 lambdas, 500 ps prod, 10 fs dt, 3.0 nm box -> ~1.5 min/mol, ~0.7 kJ/mol MAE)
 python metrics/submit_fe_batches.py --dry-run --require-fitted --skip-completed
 
-# Submit all fitted compounds (default: 2 CPUs, 2G RAM, 04:00:00 on htc)
+# Submit all fitted compounds (default: n=20, 2 CPUs, 2G RAM, 04:00:00 on htc)
 python metrics/submit_fe_batches.py --require-fitted --skip-completed
 
-# Or customize batch size / resources (e.g. max CPU efficiency: --cpus 1 -n 3)
-python metrics/submit_fe_batches.py -n 5 --subset smiles_sized --skip-completed --cpus 2 --mem 2G --time 04:00:00
-
 # Single-molecule local run
-python metrics/3_run_fe.py --mode local --mols SMI006
+python metrics/free_energy/3_run_fe.py --mode local --mols SMI006
 ```
 
 ### 4. Analyze Octanol–Water Free Energies ($\Delta G_{O \to W}$) & TI / BAR / MBAR
 ```bash
-python metrics/4_analyze_fe.py --gmx-bar
+python metrics/free_energy/4_analyze_fe.py --gmx-bar
 ```
 Writes `fe_legs.csv`, `fe_summary.csv`, `fe_report.md`, and plots (`plots/fe_octanol_parity.png`, `plots/estimator_comparison.png`, `plots/error_by_size.png`, and per-molecule `plots/dhdl_profiles/<MOL_ID>_dhdl.png`) to `metrics/work/`.
 
@@ -82,6 +79,12 @@ Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc
 python metrics/plot_fig3.py
 ```
 Writes `fig3_sasa_fe.png` (combined 2-panel Figure 3 A & B), `fig3A_sasa.png`, and `fig3B_fe_octanol.png` to `metrics/work/plots/`.
+
+### 7. Track failed molecules (`metrics/work/failed.csv`)
+All batch runners automatically record failures to `<MOL_ID>/failed.json` and refresh `metrics/work/failed.csv`. To also audit silent SLURM timeouts/OOMs across all molecules on disk:
+```bash
+python metrics/update_failed.py
+```
 
 ## Thermodynamic Cycle Sign Convention
 - $\lambda = 0$: solute fully coupled to solvent; $\lambda = 1$: solute decoupled (ideal gas, `couple-intramol = no`).

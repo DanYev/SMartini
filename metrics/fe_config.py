@@ -52,15 +52,15 @@ class FEConfig:
     min_box_nm: float = 3.0
     solute_pad_nm: float = 1.2
     solvate_radius_nm: float = 0.21
-    dt: float = 0.015
+    dt: float = 0.010
     em_nsteps: int = 1000
     eq_nsteps: int = 5000
     prod_nsteps: int = 50000
     nstdhdl: int = 50
-    discard_ps: float = 50.0
+    discard_ps: float = 30.0
     vdw_lambdas: list[float] = field(
         default_factory=lambda: [
-            0.00, 0.20, 0.40, 0.60, 0.70, 0.80, 0.90, 1.00,
+            0.00, 0.20, 0.40, 0.60, 0.75, 0.90, 1.00,
         ]
     )
     coul_lambdas_charged: list[float] = field(

@@ -47,7 +47,14 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set
+from metrics.fe_config import (
+    FE_DIR,
+    FEConfig,
+    clear_failure,
+    load_config,
+    load_test_set,
+    record_failure,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("pipeline.aamd_batch")
@@ -176,10 +183,14 @@ def run_aamd_batch_worker(
             succeeded.append(mol_id)
             continue
 
+        current_step = "aamd_prep"
         try:
             mol_dir = _prepare_mol_inputs(row, cfg, force=force)
+            current_step = "aamd_preprocess"
             _run_pipeline_step("0_preprocess_ligand.py", mol_id, base_cfg_path)
+            current_step = "aamd_cg_topo"
             _run_pipeline_step("1_gen_cg_topo.py", mol_id, base_cfg_path)
+            current_step = "aamd_md"
             _run_pipeline_step("2_aa_md.py", mol_id, base_cfg_path)
 
             marker = {
@@ -190,12 +201,14 @@ def run_aamd_batch_worker(
                 "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             (mol_dir / "aamd_done.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")
+            clear_failure(cfg, mol_id, step_prefix="aamd")
             succeeded.append(mol_id)
             logger.info("[%s] AA MD (%.2f ns) + initial CG completed.", mol_id, aa_ns)
         except (Exception, SystemExit) as exc:
             err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
-            logger.error("[%s] Failed in AA-MD batch: %s", mol_id, err_msg)
+            logger.error("[%s] Failed at %s: %s", mol_id, current_step, err_msg)
             logger.debug(traceback.format_exc())
+            record_failure(cfg, mol_id, current_step, err_msg)
             failed.append((mol_id, err_msg))
 
     logger.info(

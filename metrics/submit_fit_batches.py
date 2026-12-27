@@ -47,7 +47,15 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import (
+    FE_DIR,
+    FEConfig,
+    clear_failure,
+    load_config,
+    load_test_set,
+    parse_itp_info,
+    record_failure,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("pipeline.fit_batch")
@@ -147,6 +155,7 @@ def run_fit_batch_worker(
             failed.append((mol_id, msg))
             continue
 
+        current_step = "fit_init"
         try:
             init_itp = mol_dir / f"{mol_id}_initial.itp"
             itp_info = parse_itp_info(init_itp)
@@ -161,16 +170,19 @@ def run_fit_batch_worker(
                     (mol_dir / "internal_coords.pkl").unlink(missing_ok=True)
 
                 # Step 3: Initial Boltzmann inversion from AA trajectory
+                current_step = "fit_boltz_inv"
                 step3_args = ["plot"] if make_plots else []
                 _run_pipeline_step("3_boltz_inv.py", mol_id, base_cfg_path, extra_args=step3_args, ntomp=ntomp)
 
                 # Steps 4 & 5: Iterative CG MD refinement loop (matches martinize_ligand.sh)
                 for cycle in range(1, nruns + 1):
                     logger.info("[%s] CG MD refinement cycle %d/%d", mol_id, cycle, nruns)
+                    current_step = f"fit_cg_md_c{cycle}"
                     step4_args = ["nsteps", str(cg_nsteps)]
                     if cycle > 1 and (mol_dir / "cg_md" / "system.gro").exists():
                         step4_args.append("md")
                     _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
+                    current_step = f"fit_cgmd_upd_c{cycle}"
                     step5_args = ["plot"] if make_plots else []
                     _run_pipeline_step("5_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
 
@@ -183,12 +195,14 @@ def run_fit_batch_worker(
                 "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             (mol_dir / "fit_done.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")
+            clear_failure(cfg, mol_id, step_prefix="fit")
             succeeded.append(mol_id)
             logger.info("[%s] Bonded parameter fitting complete -> %s.itp", mol_id, mol_id)
         except (Exception, SystemExit) as exc:
             err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
-            logger.error("[%s] Failed in fitting batch: %s", mol_id, err_msg)
+            logger.error("[%s] Failed at %s: %s", mol_id, current_step, err_msg)
             logger.debug(traceback.format_exc())
+            record_failure(cfg, mol_id, current_step, err_msg)
             failed.append((mol_id, err_msg))
 
     logger.info(

@@ -40,16 +40,25 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set
+from metrics.fe_config import (
+    FE_DIR,
+    FE_SCRIPTS_DIR,
+    FEConfig,
+    clear_failure,
+    load_config,
+    load_test_set,
+    record_failure,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("fe.batch")
 
 
 def _load_step_module(filename: str, mod_name: str):
-    spec = importlib.util.spec_from_file_location(mod_name, FE_DIR / filename)
+    script_path = FE_SCRIPTS_DIR / filename
+    spec = importlib.util.spec_from_file_location(mod_name, script_path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"Could not load {FE_DIR / filename}")
+        raise ImportError(f"Could not load {script_path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -107,18 +116,22 @@ def run_batch_worker(
             failed.append((mol_id, "not in manifest"))
             continue
 
+        current_step = "fe_cg"
         try:
             if mod_cg is not None:
+                current_step = "fe_cg"
                 mod_cg.coarse_grain_one(row, cfg, force=force)
 
             if mod_setup is not None:
                 for solvent in solvents:
+                    current_step = f"fe_setup_{solvent}"
                     mod_setup.setup_leg(
                         mol_id, solvent, cfg, prod_nsteps=prod_nsteps, force=force
                     )
 
             if mod_run is not None:
                 for solvent in solvents:
+                    current_step = f"fe_run_{solvent}"
                     mod_run.run_leg_local(
                         mol_id,
                         solvent,
@@ -129,12 +142,14 @@ def run_batch_worker(
                         skip_existing=not force,
                     )
 
+            clear_failure(cfg, mol_id, step_prefix="fe_")
             succeeded.append(mol_id)
             logger.info("[%s] Batch stages completed successfully.", mol_id)
         except (Exception, SystemExit) as exc:
             err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
-            logger.error("[%s] Failed in batch: %s", mol_id, err_msg)
+            logger.error("[%s] Failed at %s: %s", mol_id, current_step, err_msg)
             logger.debug(traceback.format_exc())
+            record_failure(cfg, mol_id, current_step, err_msg)
             failed.append((mol_id, err_msg))
 
     logger.info(
@@ -157,7 +172,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         ]
         if missing:
             logger.error(
-                "Missing equilibrated solvent box(es): %s. Run `python metrics/0_prep_solvents.py` first.",
+                "Missing equilibrated solvent box(es): %s. Run `python metrics/free_energy/0_prep_solvents.py` first.",
                 ", ".join(str(p) for p in missing),
             )
             sys.exit(1)
@@ -263,10 +278,10 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Submit Martini 3 FE calculations to SLURM in batches (default n=5)."
+        description="Submit Martini 3 FE calculations to SLURM in batches (default n=20)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
-    parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
+    parser.add_argument("-n", "--batch-size", type=int, default=20, help="Molecules per SLURM job (default: 20)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")

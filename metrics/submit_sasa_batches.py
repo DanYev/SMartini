@@ -47,7 +47,14 @@ from metrics.calc_sasa import (
     merge_cached_sasa,
     save_molecule_sasa_cache,
 )
-from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set
+from metrics.fe_config import (
+    FE_DIR,
+    FEConfig,
+    clear_failure,
+    load_config,
+    load_test_set,
+    record_failure,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.sasa_batch")
@@ -126,6 +133,7 @@ def run_sasa_batch_worker(
                 "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             save_molecule_sasa_cache(mol_dir, row)
+            clear_failure(cfg, mol_id, step_prefix="sasa")
             succeeded.append(mol_id)
             logger.info(
                 "[%s] AA=%.3f±%.3f nm² | CG=%.3f±%.3f nm² | diff=%+.3f nm² (%+.1f%%)",
@@ -140,6 +148,7 @@ def run_sasa_batch_worker(
         except Exception as exc:
             logger.error("[%s] SASA failed: %s", mol_id, exc)
             logger.debug(traceback.format_exc())
+            record_failure(cfg, mol_id, "sasa", str(exc))
             failed.append((mol_id, str(exc)))
 
     if merge:
