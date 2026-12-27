@@ -57,7 +57,7 @@ def print_ligand_info(sdf_path: Path, ligand_name: str) -> None:
     # --- Gather chemical descriptors -------------------------------------------
     from rdkit.Chem import Descriptors, rdMolDescriptors
 
-    formula       = Chem.rdMolDescriptors.CalcMolFormula(mol)
+    formula       = rdMolDescriptors.CalcMolFormula(mol)
     mw            = Descriptors.MolWt(mol)
     num_atoms     = mol.GetNumAtoms()
     num_heavy     = mol.GetNumHeavyAtoms()

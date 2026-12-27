@@ -1,0 +1,18 @@
+{
+  "pythonVersion": "3.12",
+  "extraPaths": [
+    ".",
+    "../reforge"
+  ],
+  "stubPath": "typings",
+  "exclude": [
+    "**/__pycache__",
+    "build",
+    "datasets",
+    "examples",
+    "free_energy/work",
+    "systems",
+    "tmp"
+  ],
+  "reportMissingTypeStubs": false
+}

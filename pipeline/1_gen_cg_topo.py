@@ -18,6 +18,7 @@ import smartini
 from pathlib import Path
 from openff.toolkit import Molecule
 from rdkit import Chem
+from rdkit.Chem import AllChem
 from smartini.config import CFG
 from smartini.io import ensure_ligand_sdf
 
@@ -38,8 +39,8 @@ def gen_aa_molecule(molname, from_file=None, from_smiles=None):
     molecule = mol.to_rdkit()
     Chem.SanitizeMol(molecule)
     Chem.AddHs(molecule)
-    Chem.AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # Set Seed for random coordinate generation = 1.
-    Chem.AllChem.UFFOptimizeMolecule(molecule)
+    AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # Set Seed for random coordinate generation = 1.
+    AllChem.UFFOptimizeMolecule(molecule)
     logger.info("Generated molecule with %d atoms", mol.n_atoms)
     return molecule, mol.to_rdkit()
 
@@ -54,7 +55,7 @@ if __name__ == "__main__":
     ligand_sdf = ensure_ligand_sdf(wdir, molname, smiles=CFG.smiles)
     mol, raw_mol = gen_aa_molecule(molname, from_file=ligand_sdf)
     smiles = Chem.MolToSmiles(mol, isomericSmiles=False)
-    Chem.MolToPDBFile(raw_mol, mol_dir / f"{molname}_aa.pdb")
+    Chem.MolToPDBFile(raw_mol, str(mol_dir / f"{molname}_aa.pdb"))
     
     # Generate the CG molecule
     cg_mol = smartini.solver.CG_molecule(mol, smiles, molname, 
