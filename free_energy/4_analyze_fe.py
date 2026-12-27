@@ -569,6 +569,186 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
 
 
 # =============================================================================
+# Summary Tables & Markdown Report
+# =============================================================================
+
+def _calc_metrics(exp: np.ndarray, calc: np.ndarray) -> dict[str, float]:
+    diff = calc - exp
+    n = len(exp)
+    mae = float(np.mean(np.abs(diff)))
+    rmse = float(np.sqrt(np.mean(diff ** 2)))
+    bias = float(np.mean(diff))
+    within_05 = 100.0 * float(np.mean(np.abs(diff) <= 0.5))
+    within_10 = 100.0 * float(np.mean(np.abs(diff) <= 1.0))
+    if n >= 2 and np.std(exp) > 0 and np.std(calc) > 0:
+        r_p = float(stats.pearsonr(exp, calc)[0])
+        r2 = r_p ** 2
+        rho = float(stats.spearmanr(exp, calc)[0])
+    else:
+        r_p = float("nan")
+        r2 = float("nan")
+        rho = float("nan")
+    return {
+        "n": n,
+        "rmse": rmse,
+        "mae": mae,
+        "bias": bias,
+        "r2": r2,
+        "r": r_p,
+        "rho": rho,
+        "within_05": within_05,
+        "within_10": within_10,
+    }
+
+
+def _fmt_num(val: float, fmt: str = ".2f") -> str:
+    if math.isnan(val):
+        return "—"
+    return format(val, fmt)
+
+
+def _render_md_table(headers: list[str], rows: list[list[str]], align_right: set[int] | None = None) -> str:
+    align_right = align_right or set()
+    widths = [len(h) for h in headers]
+    for r in rows:
+        for i, cell in enumerate(r):
+            widths[i] = max(widths[i], len(cell))
+
+    def _fmt_row(r: list[str]) -> str:
+        cells = []
+        for i, cell in enumerate(r):
+            cells.append(cell.rjust(widths[i]) if i in align_right else cell.ljust(widths[i]))
+        return "| " + " | ".join(cells) + " |"
+
+    sep = []
+    for i, w in enumerate(widths):
+        if i in align_right:
+            sep.append("-" * max(2, w - 1) + ":")
+        else:
+            sep.append("-" * max(3, w))
+
+    lines = [_fmt_row(headers), "| " + " | ".join(sep) + " |"]
+    lines.extend(_fmt_row(r) for r in rows)
+    return "\n".join(lines)
+
+
+def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mol_id") -> str:
+    """Build a clear Markdown comparison report (metrics + size breakdown + per-molecule table)."""
+    rows = list(summary_rows)
+    if sort_by == "abs_error":
+        rows.sort(key=lambda r: abs(r["err_mbar_minus_exp"]), reverse=True)
+    elif sort_by == "exp_logp":
+        rows.sort(key=lambda r: r["exp_logp"])
+    elif sort_by == "size":
+        rows.sort(key=lambda r: (r["heavy_atoms"], r["mol_id"]))
+    else:
+        rows.sort(key=lambda r: r["mol_id"])
+
+    exp_all = np.array([r["exp_logp"] for r in rows], dtype=float)
+
+    # 1. Estimator & subset metrics table
+    metric_headers = ["Group", "Estimator", "n", "RMSE", "MAE", "Bias", "R²", "r", "ρ", "≤0.5 (%)", "≤1.0 (%)"]
+    metric_rows: list[list[str]] = []
+    subsets_present = sorted({r["subset"] for r in rows})
+    groups: list[tuple[str, list[dict[str, Any]]]] = [("All", rows)]
+    if len(subsets_present) > 1:
+        for sub in subsets_present:
+            groups.append((sub, [r for r in rows if r["subset"] == sub]))
+
+    for grp_name, grp_rows in groups:
+        exp_g = np.array([r["exp_logp"] for r in grp_rows], dtype=float)
+        for est_label, est_key in [("MBAR", "logp_mbar"), ("BAR", "logp_bar"), ("TI", "logp_ti")]:
+            calc_g = np.array([r[est_key] for r in grp_rows], dtype=float)
+            m = _calc_metrics(exp_g, calc_g)
+            metric_rows.append([
+                grp_name,
+                est_label,
+                str(m["n"]),
+                _fmt_num(m["rmse"]),
+                _fmt_num(m["mae"]),
+                _fmt_num(m["bias"], "+.2f"),
+                _fmt_num(m["r2"], ".3f"),
+                _fmt_num(m["r"], ".3f"),
+                _fmt_num(m["rho"], ".3f"),
+                f"{m['within_05']:.1f}%",
+                f"{m['within_10']:.1f}%",
+            ])
+
+    # 2. Size-bin breakdown (MBAR)
+    bin_order = ["XS_5-8", "S_9-13", "M_14-19", "L_20-27", "XL_28-45"]
+    seen_bins = [b for b in bin_order if any(r["size_bin"] == b for r in rows)]
+    other_bins = sorted({r["size_bin"] for r in rows} - set(seen_bins))
+    size_headers = ["Size Bin", "n", "Avg HA", "Avg Beads", "RMSE (MBAR)", "MAE (MBAR)", "Bias (MBAR)"]
+    size_rows: list[list[str]] = []
+    for bname in seen_bins + other_bins:
+        brows = [r for r in rows if r["size_bin"] == bname]
+        exp_b = np.array([r["exp_logp"] for r in brows], dtype=float)
+        calc_b = np.array([r["logp_mbar"] for r in brows], dtype=float)
+        m = _calc_metrics(exp_b, calc_b)
+        size_rows.append([
+            bname,
+            str(m["n"]),
+            f"{np.mean([r['heavy_atoms'] for r in brows]):.1f}",
+            f"{np.mean([r['n_beads'] for r in brows]):.1f}",
+            _fmt_num(m["rmse"]),
+            _fmt_num(m["mae"]),
+            _fmt_num(m["bias"], "+.2f"),
+        ])
+
+    # 3. Per-molecule comparison table
+    mol_headers = [
+        "ID", "Name", "Subset", "HA", "Beads",
+        "Exp logP", "MBAR logP", "BAR logP", "TI logP",
+        "Err (MBAR-Exp)", "dG_solv(W)", "dG_solv(O)", "dG_W->O (kJ/mol)",
+    ]
+    mol_table_rows: list[list[str]] = []
+    for r in rows:
+        name_short = (r.get("name") or "")[:22]
+        mol_table_rows.append([
+            r["mol_id"],
+            name_short if name_short else "—",
+            r["subset"],
+            str(r["heavy_atoms"]),
+            str(r["n_beads"]),
+            f"{r['exp_logp']:+.2f}",
+            f"{r['logp_mbar']:+.2f} ± {r['logp_mbar_err']:.2f}",
+            f"{r['logp_bar']:+.2f} ± {r['logp_bar_err']:.2f}",
+            f"{r['logp_ti']:+.2f} ± {r['logp_ti_err']:.2f}",
+            f"{r['err_mbar_minus_exp']:+.2f}",
+            f"{r['dg_solv_water_mbar']:+.2f}",
+            f"{r['dg_solv_octanol_mbar']:+.2f}",
+            f"{r['dg_wo_mbar']:+.2f} ± {r['dg_wo_mbar_err']:.2f}",
+        ])
+
+    sections = [
+        "# Martini 3 Octanol–Water Free Energy Comparison Report",
+        "",
+        f"Completed compounds: **{len(rows)}** | Experimental logP range: `{exp_all.min():.2f}` to `{exp_all.max():.2f}`",
+        "",
+        "## Overall Accuracy (Calculated vs. Experimental logP)",
+        "",
+        _render_md_table(metric_headers, metric_rows, align_right={2, 3, 4, 5, 6, 7, 8, 9, 10}),
+        "",
+        "## Error Breakdown by Molecular Size (MBAR)",
+        "",
+        _render_md_table(size_headers, size_rows, align_right={1, 2, 3, 4, 5, 6}),
+        "",
+        "## Per-Molecule Results",
+        "",
+        _render_md_table(mol_headers, mol_table_rows, align_right={3, 4, 5, 6, 7, 8, 9, 10, 11, 12}),
+        "",
+        "## Plots",
+        "",
+        "- `plots/logp_parity.png` — Predicted (MBAR) vs. Experimental logP parity plot",
+        "- `plots/estimator_comparison.png` — TI vs. BAR vs. MBAR consistency check",
+        "- `plots/error_by_size.png` — Signed logP error vs. heavy atoms and CG beads",
+        "- `plots/dhdl_profiles/<MOL_ID>_dhdl.png` — Per-molecule decoupling curves",
+        "",
+    ]
+    return "\n".join(sections)
+
+
+# =============================================================================
 # Main Analysis Driver
 # =============================================================================
 
@@ -624,6 +804,10 @@ def main() -> None:
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None)
     parser.add_argument("--gmx-bar", action="store_true", help="Also cross-check with native `gmx bar`")
+    parser.add_argument(
+        "--sort", choices=["mol_id", "abs_error", "exp_logp", "size"], default="mol_id",
+        help="Sort order for the per-molecule comparison table (default: mol_id)",
+    )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -715,6 +899,12 @@ def main() -> None:
 
         plot_summary_figures(summary_rows, plots_dir)
         logger.info("Wrote plots -> %s", plots_dir)
+
+        report_md = build_report_markdown(summary_rows, sort_by=args.sort)
+        report_path = cfg.results_dir / "fe_report.md"
+        report_path.write_text(report_md, encoding="utf-8")
+        logger.info("Wrote comparison report -> %s", report_path)
+        print("\n" + report_md)
     else:
         logger.warning("No completed water+octanol pairs found to summarize yet.")
 
