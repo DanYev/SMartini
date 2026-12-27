@@ -1,0 +1,45 @@
+[ molecule ]
+TDMB
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 P02 C03 P04 P05 C06 C07 C08 N09 C10 C11 C12 N13
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     N01
+     2      O1     N01
+     3      C2     N01
+     4      C3     P02
+     5      O2     P02
+     6      C4     C03
+     7      C5     C03
+     8      O3     P04
+     9      C6     P04
+    10      C7     P05
+    11      O4     P05
+    12      C8     C06
+    13     C22     C06
+    14      C9     C07
+    15     C10     C07
+    16     C11     C08
+    17     C21     C08
+    18     C12     N09
+    19      N1     N09
+    20     C13     N09
+    21     C14     C10
+    22     C15     C10
+    23     C16     C11
+    24     C17     C11
+    25     C18     C12
+    26     C19     C12
+    27      N2     N13
+    28     C20     N13
+

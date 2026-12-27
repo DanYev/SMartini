@@ -1,0 +1,22 @@
+[ molecule ]
+IMID
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 N02
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     N01
+     2      N2     N01
+     3      C2     N02
+     4      N1     N02
+     5      C3     N02
+

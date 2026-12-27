@@ -1,0 +1,10 @@
+REMARK   Generated from smartini
+REMARK   Molecule: DIOX
+ATOM      1 P01  DIO A   1       0.857  -0.053   1.246  1.00  0.00            
+ATOM      2 P02  DIO A   1       0.634  -0.470  -0.861  1.00  0.00            
+ATOM      3 C03  DIO A   1       0.231   2.229  -0.246  1.00  0.00            
+TER
+CONECT    1    2    3
+CONECT    2    1    3
+CONECT    3    1    2
+END

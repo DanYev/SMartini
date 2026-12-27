@@ -1,22 +1,25 @@
 #!/usr/bin/env python
-"""Generate Auto-MartiniM3 Figure 3 A & B style benchmark plots.
+"""Generate publication-ready SMartini benchmark overview plots (Panels A, B, C).
 
-Reproduces the visual style of Figure 3A and 3B from Szczuka et al., JCTC 2026:
+Reproduces the Auto-MartiniM3 Figure 3A/3B visual style and adds Panel C for
+bonded-parameter accuracy:
   - Panel A: SMartini CG SASA (nm²) vs. All-Atom SASA (nm²)
   - Panel B: SMartini Octanol–Water transfer free energy ΔG (kJ/mol) vs. Experimental ΔG (kJ/mol)
-             using the Martini partitioning sign convention:
-             ΔG_{O->W} = ΔG_solv(W) - ΔG_solv(O) = +RT ln(10) * logP_OW
-             (positive for hydrophobic/lipophilic compounds, matching Figure 3B).
+             (ΔG_{O->W} = ΔG_solv(W) - ΔG_solv(O) = +RT ln(10) * logP_OW)
+  - Panel C: Bonded fitting Wasserstein distance (W₁) distributions for
+             Bonds, Angles, and Dihedrals (violin + IQR/median + strip points).
 
-Reads ``sasa_summary.csv`` and ``fe_summary.csv`` from ``<work_dir>/``
-and writes:
-  - ``plots/fig3_sasa_fe.png``      (combined 2-panel A & B figure)
-  - ``plots/fig3A_sasa.png``        (standalone Panel A)
-  - ``plots/fig3B_fe_octanol.png``  (standalone Panel B)
+Reads ``sasa_summary.csv``, ``fe_summary.csv``, and ``wasserstein_terms.csv``
+(or ``wasserstein_summary.csv`` with ``--per-molecule``) from ``<work_dir>/``
+and writes to ``<work_dir>/plots/``:
+  - ``metrics_overview.png``      (combined 3-panel A, B, C figure)
+  - ``metrics_A_sasa.png``        (standalone Panel A)
+  - ``metrics_B_fe_octanol.png``  (standalone Panel B)
+  - ``metrics_C_wasserstein.png`` (standalone Panel C)
 
 Usage:
     mamba activate smartini
-    python metrics/plot_fig3.py [--estimator mbar|bar|ti] [--label-outliers 5]
+    python metrics/plot_metrics.py [--estimator mbar|bar|ti] [--label-outliers 5] [--per-molecule]
 """
 
 from __future__ import annotations
@@ -42,10 +45,11 @@ if str(REPO_ROOT) not in sys.path:
 from metrics.fe_config import load_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
-logger = logging.getLogger("metrics.fig3")
+logger = logging.getLogger("metrics.plot")
 
 PURPLE = "#7b68be"       # Auto-MartiniM3 Octanol-Water / SASA purple
 DARK_PURPLE = "#5a46a0"
+VIOLIN_COLORS = ["#6b58b5", "#8a76cc", "#a594dc"]
 
 
 def _load_csv_rows(path: Path) -> list[dict[str, str]]:
@@ -55,13 +59,17 @@ def _load_csv_rows(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(fh))
 
 
+def _style_axes(ax: Any) -> None:
+    ax.tick_params(direction="in", top=True, right=True, length=4, labelsize=9.5)
+    for spine in ax.spines.values():
+        spine.set_linewidth(0.9)
+
+
 def _style_square_axes(ax: Any, lo: float, hi: float) -> None:
     ax.set_xlim(lo, hi)
     ax.set_ylim(lo, hi)
     ax.set_aspect("equal", adjustable="box")
-    ax.tick_params(direction="in", top=True, right=True, length=4, labelsize=9.5)
-    for spine in ax.spines.values():
-        spine.set_linewidth(0.9)
+    _style_axes(ax)
 
 
 def draw_panel_a_sasa(
@@ -74,6 +82,7 @@ def draw_panel_a_sasa(
         ax.text(0.5, 0.5, "No SASA data yet\n(run calc_sasa.py)", ha="center", va="center", transform=ax.transAxes)
         ax.set_xlabel("All Atom SASA (nm²)", fontsize=10.5, fontweight="bold")
         ax.set_ylabel("SMartini SASA (nm²)", fontsize=10.5, fontweight="bold")
+        _style_axes(ax)
         return
 
     aa = np.array([float(r["aa_sasa_mean"]) for r in sasa_rows], dtype=float)
@@ -83,7 +92,6 @@ def draw_panel_a_sasa(
     lo = max(0.0, math.floor(min(float(aa.min()), float(cg.min())) - 0.5))
     hi = math.ceil(max(float(aa.max()), float(cg.max())) + 0.5)
 
-    # Dashed y = x identity line
     ax.plot([lo, hi], [lo, hi], color="black", linestyle=(0, (2, 2)), linewidth=1.1, zorder=1)
 
     diff = cg - aa
@@ -105,7 +113,6 @@ def draw_panel_a_sasa(
         xs = np.linspace(float(aa.min()), float(aa.max()), 50)
         ax.plot(xs, slope * xs + intercept, color=DARK_PURPLE, linewidth=1.3, zorder=2)
 
-    # Label top-K largest absolute SASA outliers (as in Auto-MartiniM3 Fig. 3A)
     if label_outliers > 0 and len(aa) > 1:
         order = np.argsort(np.abs(diff))[::-1][: min(label_outliers, len(aa))]
         for idx in order:
@@ -134,9 +141,9 @@ def draw_panel_b_fe(
         ax.text(0.5, 0.5, "No FE data yet\n(run 4_analyze_fe.py)", ha="center", va="center", transform=ax.transAxes)
         ax.set_xlabel("Experimental ΔG (kJ/mol)", fontsize=10.5, fontweight="bold")
         ax.set_ylabel("SMartini ΔG (kJ/mol)", fontsize=10.5, fontweight="bold")
+        _style_axes(ax)
         return
 
-    # Support both updated fe_summary.csv (exp_dg_ow / dg_ow_<est>) and older schema (exp_logp / dg_wo_<est>)
     rt_ln10 = 8.314462618e-3 * 300.0 * np.log(10.0)
     exp_dg_list: list[float] = []
     calc_dg_list: list[float] = []
@@ -153,7 +160,6 @@ def draw_panel_b_fe(
         if ow_col in r and r[ow_col] != "":
             calc_val = float(r[ow_col])
         else:
-            # dg_ow = -dg_wo
             calc_val = -float(r[wo_col])
         err_val = float(r[err_col]) if err_col in r and r[err_col] != "" else 0.0
 
@@ -167,12 +173,10 @@ def draw_panel_b_fe(
 
     lo = min(-25.0, float(min(exp_dg.min(), calc_dg.min())) - 5.0)
     hi = max(35.0, float(max(exp_dg.max(), calc_dg.max())) + 5.0)
-    # Tighten nicely when plotting only a small range while keeping crisp bounds
     if len(exp_dg) >= 3:
         lo = math.floor((min(float(exp_dg.min()), float(calc_dg.min())) - 5.0) / 5.0) * 5.0
         hi = math.ceil((max(float(exp_dg.max()), float(calc_dg.max())) + 5.0) / 5.0) * 5.0
 
-    # Dashed y = x identity line
     ax.plot([lo, hi], [lo, hi], color="black", linestyle=(0, (2, 2)), linewidth=1.1, zorder=1)
 
     mae = float(np.mean(np.abs(calc_dg - exp_dg)))
@@ -195,7 +199,6 @@ def draw_panel_b_fe(
             edgecolors="white", linewidths=0.35, label=lbl, zorder=3,
         )
 
-    # Solid linear regression trend line (matches Fig. 3B)
     if len(exp_dg) >= 2 and np.std(exp_dg) > 0:
         slope, intercept = np.polyfit(exp_dg, calc_dg, 1)
         xs = np.linspace(float(exp_dg.min()), float(exp_dg.max()), 50)
@@ -207,54 +210,186 @@ def draw_panel_b_fe(
     ax.legend(loc="upper left", frameon=False, fontsize=8.0, handletextpad=0.3)
 
 
+def draw_panel_c_wasserstein(
+    ax: Any,
+    wass_term_rows: list[dict[str, str]],
+    wass_sum_rows: list[dict[str, str]],
+    per_molecule: bool = False,
+) -> None:
+    """Violin + IQR/median + strip plot of bonded Wasserstein distances (Bonds/Angles/Dihedrals)."""
+    groups: dict[str, list[float]] = {"Bonds": [], "Angles": [], "Dihedrals": []}
+
+    if not per_molecule and wass_term_rows:
+        for r in wass_term_rows:
+            tt = r.get("term_type", "")
+            val_str = r.get("wasserstein", "")
+            if not val_str:
+                continue
+            val = float(val_str)
+            if math.isnan(val):
+                continue
+            if tt in ("bond", "constraint"):
+                groups["Bonds"].append(val)
+            elif tt == "angle":
+                groups["Angles"].append(val)
+            elif tt == "dihedral":
+                groups["Dihedrals"].append(val)
+    elif wass_sum_rows:
+        col_map = [
+            ("Bonds", "bond_wass_mean"),
+            ("Angles", "angle_wass_mean"),
+            ("Dihedrals", "dihedral_wass_mean"),
+        ]
+        for r in wass_sum_rows:
+            for label, col in col_map:
+                val_str = r.get(col, "")
+                if val_str:
+                    val = float(val_str)
+                    if not math.isnan(val):
+                        groups[label].append(val)
+
+    non_empty = [(k, np.asarray(v, dtype=float)) for k, v in groups.items() if len(v) > 0]
+    if not non_empty:
+        ax.text(
+            0.5, 0.5,
+            "No Wasserstein data yet\n(run calc_wasserstein.py)",
+            ha="center", va="center", transform=ax.transAxes,
+        )
+        ax.set_ylabel("Wasserstein Distance (W₁)", fontsize=10.5, fontweight="bold")
+        _style_axes(ax)
+        return
+
+    positions = list(range(1, len(non_empty) + 1))
+    data_list = [arr for _, arr in non_empty]
+    labels = [f"{k}\n(n={len(arr)})" for k, arr in non_empty]
+
+    parts = ax.violinplot(
+        data_list,
+        positions=positions,
+        widths=0.68,
+        showmeans=False,
+        showmedians=False,
+        showextrema=False,
+    )
+    for idx, body in enumerate(parts["bodies"]):
+        color = VIOLIN_COLORS[idx % len(VIOLIN_COLORS)]
+        body.set_facecolor(color)
+        body.set_edgecolor(DARK_PURPLE)
+        body.set_linewidth(1.0)
+        body.set_alpha(0.55)
+
+    rng = np.random.default_rng(42)
+    y_top_vals: list[float] = []
+    for idx, (pos, (_, arr)) in enumerate(zip(positions, non_empty)):
+        # Subtle jittered points (subsample lightly if huge so plot stays crisp)
+        pts = arr if len(arr) <= 250 else rng.choice(arr, size=250, replace=False)
+        jitter = rng.uniform(-0.11, 0.11, size=len(pts))
+        ax.scatter(
+            pos + jitter, pts,
+            s=8, color=DARK_PURPLE, alpha=0.22, edgecolors="none", zorder=2,
+        )
+
+        q1, med, q3 = np.percentile(arr, [25, 50, 75])
+        lo_w = float(np.percentile(arr, 5))
+        hi_w = float(np.percentile(arr, 95))
+        y_top_vals.append(float(arr.max()))
+
+        # 5-95% whisker + 25-75% IQR bar + white median dot
+        ax.plot([pos, pos], [lo_w, hi_w], color="#2d2250", linewidth=1.1, zorder=3)
+        ax.plot([pos, pos], [q1, q3], color="#2d2250", linewidth=4.2, solid_capstyle="round", zorder=4)
+        ax.scatter([pos], [med], s=26, color="white", edgecolors="#2d2250", linewidths=1.1, zorder=5)
+
+    y_max_raw = max(y_top_vals)
+    y_hi = min(1.0, max(0.15, math.ceil((y_max_raw * 1.18) * 20.0) / 20.0))
+    ax.set_ylim(-0.015 * y_hi, y_hi)
+    ax.set_xlim(0.42, len(non_empty) + 0.58)
+
+    # Annotate median cleanly above each distribution
+    for pos, (_, arr) in zip(positions, non_empty):
+        med = float(np.median(arr))
+        top = min(float(arr.max()), y_hi * 0.90)
+        y_txt = min(y_hi * 0.93, top + 0.04 * y_hi)
+        ax.text(pos, y_txt, f"med={med:.3f}", ha="center", va="bottom", fontsize=7.8, color=DARK_PURPLE, fontweight="bold")
+
+    ax.set_xticks(positions)
+    ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold")
+    ax.set_ylabel("Normalized Wasserstein Distance (W₁)", fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Bonded Term (Per-Molecule Mean)" if per_molecule else "Bonded Term", fontsize=10.5, fontweight="bold")
+    ax.grid(axis="y", linestyle=(0, (2, 3)), alpha=0.35, color="#888888", zorder=0)
+    _style_axes(ax)
+    ax.set_box_aspect(1.0)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Plot Auto-MartiniM3 Figure 3 A (SASA) & B (Octanol-Water ΔG).")
+    parser = argparse.ArgumentParser(
+        description="Plot SMartini metrics overview: Panel A (SASA), Panel B (Octanol-Water ΔG), Panel C (Wasserstein)."
+    )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("--sasa-csv", type=str, default=None, help="Override sasa_summary.csv path")
     parser.add_argument("--fe-csv", type=str, default=None, help="Override fe_summary.csv path")
+    parser.add_argument("--wass-terms-csv", type=str, default=None, help="Override wasserstein_terms.csv path")
+    parser.add_argument("--wass-summary-csv", type=str, default=None, help="Override wasserstein_summary.csv path")
     parser.add_argument("--estimator", choices=["mbar", "bar", "ti"], default="mbar")
     parser.add_argument("--label-outliers", type=int, default=5, help="Number of largest SASA outliers to label (default: 5)")
     parser.add_argument("--errbars", action="store_true", help="Show uncertainty error bars on Panel B")
+    parser.add_argument("--per-molecule", action="store_true", help="Plot per-molecule mean Wasserstein instead of per-term")
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     sasa_csv = Path(args.sasa_csv) if args.sasa_csv else (cfg.results_dir / "sasa_summary.csv")
     fe_csv = Path(args.fe_csv) if args.fe_csv else (cfg.results_dir / "fe_summary.csv")
+    wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else (cfg.results_dir / "wasserstein_terms.csv")
+    wass_sum_csv = Path(args.wass_summary_csv) if args.wass_summary_csv else (cfg.results_dir / "wasserstein_summary.csv")
     plots_dir = Path(args.out_dir) if args.out_dir else (cfg.results_dir / "plots")
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     sasa_rows = _load_csv_rows(sasa_csv)
     fe_rows = _load_csv_rows(fe_csv)
+    wass_term_rows = _load_csv_rows(wass_terms_csv)
+    wass_sum_rows = _load_csv_rows(wass_sum_csv)
 
-    # Combined 2-panel Figure 3 A & B
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(9.2, 4.3), dpi=200)
+    # Combined 3-panel A, B, C figure
+    fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(13.8, 4.4), dpi=200)
     draw_panel_a_sasa(ax_a, sasa_rows, label_outliers=args.label_outliers)
     draw_panel_b_fe(ax_b, fe_rows, estimator=args.estimator, show_errbars=args.errbars)
+    draw_panel_c_wasserstein(ax_c, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule)
 
-    ax_a.text(-0.14, 1.04, "A", transform=ax_a.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
-    ax_b.text(-0.14, 1.04, "B", transform=ax_b.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
+    ax_a.text(-0.15, 1.04, "A", transform=ax_a.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
+    ax_b.text(-0.15, 1.04, "B", transform=ax_b.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
+    ax_c.text(-0.15, 1.04, "C", transform=ax_c.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
 
-    fig.tight_layout(w_pad=2.5)
-    out_combined = plots_dir / "fig3_sasa_fe.png"
+    fig.tight_layout(w_pad=2.4)
+    out_combined = plots_dir / "metrics_overview.png"
     fig.savefig(out_combined, bbox_inches="tight")
     plt.close(fig)
-    logger.info("Wrote combined Figure 3 A & B -> %s", out_combined)
+    logger.info("Wrote combined 3-panel metrics overview -> %s", out_combined)
 
-    # Standalone Panel A
+    # Standalone panels
     fig_a, ax_sa = plt.subplots(figsize=(4.6, 4.4), dpi=200)
     draw_panel_a_sasa(ax_sa, sasa_rows, label_outliers=args.label_outliers)
     fig_a.tight_layout()
-    fig_a.savefig(plots_dir / "fig3A_sasa.png", bbox_inches="tight")
+    fig_a.savefig(plots_dir / "metrics_A_sasa.png", bbox_inches="tight")
     plt.close(fig_a)
 
-    # Standalone Panel B
     fig_b, ax_sb = plt.subplots(figsize=(4.6, 4.4), dpi=200)
     draw_panel_b_fe(ax_sb, fe_rows, estimator=args.estimator, show_errbars=args.errbars)
     fig_b.tight_layout()
-    fig_b.savefig(plots_dir / "fig3B_fe_octanol.png", bbox_inches="tight")
+    fig_b.savefig(plots_dir / "metrics_B_fe_octanol.png", bbox_inches="tight")
     plt.close(fig_b)
-    logger.info("Wrote standalone panels -> %s, %s", plots_dir / "fig3A_sasa.png", plots_dir / "fig3B_fe_octanol.png")
+
+    fig_c, ax_sc = plt.subplots(figsize=(4.6, 4.4), dpi=200)
+    draw_panel_c_wasserstein(ax_sc, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule)
+    fig_c.tight_layout()
+    fig_c.savefig(plots_dir / "metrics_C_wasserstein.png", bbox_inches="tight")
+    plt.close(fig_c)
+
+    logger.info(
+        "Wrote standalone panels -> %s, %s, %s",
+        plots_dir / "metrics_A_sasa.png",
+        plots_dir / "metrics_B_fe_octanol.png",
+        plots_dir / "metrics_C_wasserstein.png",
+    )
 
 
 if __name__ == "__main__":

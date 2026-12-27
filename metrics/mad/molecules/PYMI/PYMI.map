@@ -1,0 +1,23 @@
+[ molecule ]
+PYMI
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 N02 N03
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C4     C01
+     3      C2     N02
+     4      N1     N02
+     5      C3     N03
+     6      N2     N03
+

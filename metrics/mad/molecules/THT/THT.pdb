@@ -1,0 +1,8 @@
+REMARK   Generated from smartini
+REMARK   Molecule: THT
+ATOM      1 C01  THT A   1      -0.475   1.681   0.133  1.00  0.00            
+ATOM      2 C02  THT A   1       1.291   0.058  -0.446  1.00  0.00            
+TER
+CONECT    1    2
+CONECT    2    1
+END

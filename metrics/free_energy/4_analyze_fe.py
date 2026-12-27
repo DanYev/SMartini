@@ -746,7 +746,7 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
         "## Plots",
         "",
         "- `plots/fe_octanol_parity.png` — Predicted (MBAR) vs. Experimental Octanol–Water ΔG (kJ/mol)",
-        "- `plots/fig3_sasa_fe.png` — Auto-MartiniM3 Figure 3 A (SASA) & B (Octanol–Water ΔG) via `plot_fig3.py`",
+        "- `plots/metrics_overview.png` — SASA (A), Octanol–Water ΔG (B), and Bonded Wasserstein (C) via `plot_metrics.py`",
         "- `plots/estimator_comparison.png` — TI vs. BAR vs. MBAR consistency check (kJ/mol)",
         "- `plots/error_by_size.png` — Signed ΔG error vs. heavy atoms and CG beads",
         "- `plots/dhdl_profiles/<MOL_ID>_dhdl.png` — Per-molecule decoupling curves",

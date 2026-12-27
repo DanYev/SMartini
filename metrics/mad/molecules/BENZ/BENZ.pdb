@@ -1,0 +1,10 @@
+REMARK   Generated from smartini
+REMARK   Molecule: BENZ
+ATOM      1 C01  BEN A   1      -0.314   1.027  -1.093  1.00  0.00            
+ATOM      2 C02  BEN A   1       1.458  -0.880   0.208  1.00  0.00            
+ATOM      3 C03  BEN A   1       1.092   1.775   1.343  1.00  0.00            
+TER
+CONECT    1    2    3
+CONECT    2    1    3
+CONECT    3    1    2
+END

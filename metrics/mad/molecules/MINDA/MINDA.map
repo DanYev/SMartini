@@ -1,0 +1,27 @@
+[ molecule ]
+MIND
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 N02 C03 C04 C05
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     N01
+     2      N1     N01
+     3      N2     N02
+     4      C2     N02
+     5      C3     C03
+     6      C8     C03
+     7      C4     C04
+     8      C5     C04
+     9      C6     C05
+    10      C7     C05
+

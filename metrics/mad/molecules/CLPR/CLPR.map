@@ -1,0 +1,31 @@
+[ molecule ]
+CLPR
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 N02 N03 C04 X05
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C2     C01
+     3      C3     C01
+     4      O1     N02
+     5      C4     N02
+     6      O2     N02
+     7      N1     N03
+     8      C5     N03
+     9     C10     N03
+    10      C6     C04
+    11      C7     C04
+    12      C8     X05
+    13      C9     X05
+    14     Cl1     X05
+

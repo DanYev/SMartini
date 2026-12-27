@@ -1,0 +1,26 @@
+COMPND    BZIM
+HETATM    1  C1  UNL     1       0.050  -1.377   0.242  1.00  0.00           C  
+HETATM    2  C2  UNL     1       0.095  -0.788  -1.043  1.00  0.00           C  
+HETATM    3  C3  UNL     1       0.351   0.589  -1.186  1.00  0.00           C  
+HETATM    4  C4  UNL     1       0.555   1.329  -0.024  1.00  0.00           C  
+HETATM    5  N1  UNL     1       0.812   2.637   0.098  1.00  0.00           N  
+HETATM    6  C5  UNL     1       0.920   2.827   1.435  1.00  0.00           C  
+HETATM    7  N2  UNL     1       0.741   1.692   2.162  1.00  0.00           N  
+HETATM    8  C6  UNL     1       0.513   0.764   1.215  1.00  0.00           C  
+HETATM    9  C7  UNL     1       0.262  -0.595   1.394  1.00  0.00           C  
+HETATM   10  H1  UNL     1      -0.147  -2.437   0.341  1.00  0.00           H  
+HETATM   11  H2  UNL     1      -0.069  -1.398  -1.921  1.00  0.00           H  
+HETATM   12  H3  UNL     1       0.389   1.054  -2.163  1.00  0.00           H  
+HETATM   13  H4  UNL     1       0.908   3.349  -0.660  1.00  0.00           H  
+HETATM   14  H5  UNL     1       1.128   3.790   1.883  1.00  0.00           H  
+HETATM   15  H6  UNL     1       0.230  -1.034   2.382  1.00  0.00           H  
+CONECT    1    2    2    9   10
+CONECT    2    3   11
+CONECT    3    4    4   12
+CONECT    4    5    8
+CONECT    5    6   13
+CONECT    6    7    7   14
+CONECT    7    8
+CONECT    8    9    9
+CONECT    9   15
+END

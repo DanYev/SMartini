@@ -47,6 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
+from metrics.calc_wasserstein import compute_and_cache_for_molecule
 from metrics.fe_config import (
     FE_DIR,
     FEConfig,
@@ -133,6 +134,7 @@ def run_fit_batch_worker(
     force: bool = False,
 ) -> None:
     base_cfg_path = _ensure_pipeline_base_config(cfg)
+    manifest_by_id = {m["mol_id"]: m for m in load_test_set(cfg.set_csv)}
 
     succeeded: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -186,12 +188,35 @@ def run_fit_batch_worker(
                     step5_args = ["plot"] if make_plots else []
                     _run_pipeline_step("5_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
 
+            wass_summary: dict[str, Any] | None = None
+            if n_beads > 1:
+                try:
+                    wass = compute_and_cache_for_molecule(
+                        mol_id, cfg, meta=manifest_by_id.get(mol_id), refresh_merged=True,
+                    )
+                    if wass is not None:
+                        wass_summary = {
+                            "bond_wass_mean": wass["bond_wass_mean"],
+                            "angle_wass_mean": wass["angle_wass_mean"],
+                            "dihedral_wass_mean": wass["dihedral_wass_mean"],
+                        }
+                        logger.info(
+                            "[%s] Wasserstein — bonds=%s | angles=%s | dihedrals=%s",
+                            mol_id,
+                            wass["bond_wass_mean"],
+                            wass["angle_wass_mean"],
+                            wass["dihedral_wass_mean"],
+                        )
+                except Exception as w_exc:
+                    logger.warning("[%s] Wasserstein calculation failed (non-fatal): %s", mol_id, w_exc)
+
             marker = {
                 "mol_id": mol_id,
                 "n_beads": n_beads,
                 "nruns": nruns if n_beads > 1 else 0,
                 "cg_nsteps": cg_nsteps if n_beads > 1 else 0,
                 "fitted_itp": str(mol_dir / f"{mol_id}.itp"),
+                "wasserstein": wass_summary,
                 "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             (mol_dir / "fit_done.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")

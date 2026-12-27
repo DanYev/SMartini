@@ -36,7 +36,7 @@ python metrics/submit_fit_batches.py --dry-run --require-aamd --skip-completed
 # Submit fitting batches (Boltzmann inversion + 3 CG-MD refinement cycles, matching martinize_ligand.sh)
 python metrics/submit_fit_batches.py --require-aamd --skip-completed
 ```
-Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`.
+Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`, caches per-molecule bonded Wasserstein distances (`<MOL_ID>/wasserstein.json`), and refreshes `metrics/work/wasserstein_{summary,terms}.csv` and `wasserstein_report.md` (can also be computed standalone via `python metrics/calc_wasserstein.py`).
 
 *(Alternatively, for quick initial-CG-only runs without AA fitting, `python metrics/free_energy/1_cg_molecules.py` and `python metrics/free_energy/2_setup_fe.py` still work standalone.)*
 
@@ -74,11 +74,11 @@ python metrics/calc_sasa.py --max-frames 200
 ```
 Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc}`, and `<MOL_ID>.itp` under `metrics/work/molecules/`, and writes `sasa_summary.csv` and `sasa_report.md` to `metrics/work/`.
 
-### 6. Generate Auto-MartiniM3 Figure 3 A & B plots (SASA + Octanol–Water $\Delta G$)
+### 6. Generate combined metrics plots (SASA, Octanol–Water $\Delta G$, & Bonded Wasserstein)
 ```bash
-python metrics/plot_fig3.py
+python metrics/plot_metrics.py
 ```
-Writes `fig3_sasa_fe.png` (combined 2-panel Figure 3 A & B), `fig3A_sasa.png`, and `fig3B_fe_octanol.png` to `metrics/work/plots/`.
+Writes `metrics_overview.png` (combined 3-panel A/B/C figure), `metrics_A_sasa.png`, `metrics_B_fe_octanol.png`, and `metrics_C_wasserstein.png` to `metrics/work/plots/`.
 
 ### 7. Track failed molecules (`metrics/work/failed.csv`)
 All batch runners automatically record failures to `<MOL_ID>/failed.json` and refresh `metrics/work/failed.csv`. To also audit silent SLURM timeouts/OOMs across all molecules on disk:

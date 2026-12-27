@@ -1,0 +1,14 @@
+REMARK   Generated from smartini
+REMARK   Molecule: CLPR
+ATOM      1 C01  CLP A   1       3.151  -1.957  -2.349  1.00  0.00            
+ATOM      2 N02  CLP A   1       1.254  -0.773  -0.665  1.00  0.00            
+ATOM      3 N03  CLP A   1      -1.366   0.812  -0.535  1.00  0.00            
+ATOM      4 C04  CLP A   1      -1.077   0.219   2.566  1.00  0.00            
+ATOM      5 X05  CLP A   1      -3.008   2.535   1.957  1.00  0.00            
+TER
+CONECT    1    2
+CONECT    2    1    3
+CONECT    3    2    4    5
+CONECT    4    3    5
+CONECT    5    3    4
+END

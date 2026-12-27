@@ -4,9 +4,11 @@
 
 # Input manifest (relative to repo root or absolute path)
 set_csv: datasets/test_set/test_set.csv
+# set_csv: datasets/mad/mad.csv
 
 # Working directory for solvents, CG topologies, FE runs, and analysis outputs
 work_dir: metrics/work
+# work_dir: metrics/mad
 
 # Thermodynamic conditions
 temperature: 300.0               # K (Martini 3 standard)

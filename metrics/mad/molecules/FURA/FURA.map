@@ -1,0 +1,22 @@
+[ molecule ]
+FURA
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 N02
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C4     C01
+     3      C2     N02
+     4      C3     N02
+     5      O1     N02
+

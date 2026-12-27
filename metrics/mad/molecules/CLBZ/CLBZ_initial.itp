@@ -1,0 +1,46 @@
+; GENERATED WITH smartini for CLBZ
+; Developed by: DY
+; SMILES code : [H]c1c([H])c([H])c(Cl)c([H])c1[H]
+; Mapping: [[0, 1], [2, 3, 7, 8], [4, 5, 6, 9, 10, 11]]
+; Ringbeads: [[0, 1, 2]]
+
+[moleculetype]
+; molname       nrexcl
+  CLBZ          2
+
+
+[atoms]
+;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
+1   TX3   1   CLBZ   X01    1    0.0  36.0   ; Cl1, C1        ; CCl            ;          
+2   TC5   1   CLBZ   C02    2    0.0  36.0   ; C2, C3         ; C=C            ;          
+3   SC5   1   CLBZ   C03    3    0.0  54.0   ; C4, C5, C6     ; CC=C           ;          
+
+
+[bonds]
+;  i  j     funct   length   force.c.
+
+
+[constraints]
+;  i   j     funct   length
+   1  2        1      0.283
+   1  3        1      0.313
+   2  3        1      0.288
+
+
+
+
+
+[exclusions]
+  1 2
+  1 3
+  2 3
+
+#ifndef POSRES_FC
+#define POSRES_FC 1000.0
+#endif
+[ position_restraints ]
+#ifdef POSRES
+    1 1 POSRES_FC POSRES_FC POSRES_FC
+    2 1 POSRES_FC POSRES_FC POSRES_FC
+    3 1 POSRES_FC POSRES_FC POSRES_FC
+#endif

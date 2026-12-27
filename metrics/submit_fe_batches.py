@@ -281,7 +281,7 @@ def main() -> None:
         description="Submit Martini 3 FE calculations to SLURM in batches (default n=5)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
-    parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
+    parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")

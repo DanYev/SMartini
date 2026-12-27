@@ -1,0 +1,25 @@
+[ molecule ]
+BZQU
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 C02 N03 C04
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      O1     N01
+     2      C1     N01
+     3      C2     C02
+     4      C3     C02
+     5      C4     N03
+     6      O2     N03
+     7      C5     C04
+     8      C6     C04
+
