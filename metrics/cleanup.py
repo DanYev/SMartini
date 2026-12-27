@@ -34,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import FEConfig, clear_failure, load_config
+from metrics.fe_config import FEConfig, apply_work_dir_override, clear_failure, load_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.cleanup")
@@ -185,10 +185,11 @@ def main() -> None:
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument(
+        "-w",
         "--work-dir",
         type=str,
         default=None,
-        help="Override benchmark work_dir (e.g. metrics/mad, metrics/test_set, metrics/test_set_1)",
+        help="Override benchmark work_dir (e.g. metrics/mad or mad, metrics/test_set_1)",
     )
     parser.add_argument(
         "--mols",
@@ -209,10 +210,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
-    if args.work_dir:
-        wd = Path(args.work_dir)
-        cfg.work_dir = wd if wd.is_absolute() else (REPO_ROOT / wd).resolve()
+    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
 
     target_set: set[str] = set()
     for t in args.targets:

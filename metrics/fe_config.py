@@ -128,6 +128,31 @@ def load_config(config_path: Optional[str | Path] = None) -> FEConfig:
     return cfg
 
 
+def apply_work_dir_override(cfg: FEConfig, work_dir: Optional[str | Path]) -> FEConfig:
+    """Override ``cfg.work_dir`` (and auto-match ``cfg.set_csv`` when available).
+
+    Accepts either a path (e.g. ``metrics/mad`` or an absolute path) or a bare
+    benchmark name (e.g. ``mad``, ``test_set_2`` -> ``metrics/<name>``). If a
+    matching manifest exists at ``datasets/<name>/<name>.csv``, ``cfg.set_csv``
+    is updated automatically so ``-w`` works without editing ``metrics/config.yaml``.
+    """
+    if not work_dir:
+        return cfg
+    raw = str(work_dir).strip()
+    wd = Path(raw)
+    if not wd.is_absolute():
+        if len(wd.parts) == 1 and not (REPO_ROOT / wd).exists() and (FE_DIR / wd).parent == FE_DIR:
+            wd = (FE_DIR / wd).resolve()
+        else:
+            wd = (REPO_ROOT / wd).resolve()
+    cfg.work_dir = wd
+
+    candidate_csv = (REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv").resolve()
+    if candidate_csv.exists():
+        cfg.set_csv = candidate_csv
+    return cfg
+
+
 def snapshot_config(
     cfg: FEConfig,
     src_config: Optional[str | Path] = None,

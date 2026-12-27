@@ -44,6 +44,7 @@ from metrics.fe_config import (
     FE_DIR,
     FE_SCRIPTS_DIR,
     FEConfig,
+    apply_work_dir_override,
     clear_failure,
     load_config,
     load_test_set,
@@ -304,6 +305,7 @@ def main() -> None:
         description="Submit Martini 3 FE calculations to SLURM in batches (default n=3)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
+    parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
     parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
@@ -338,7 +340,7 @@ def main() -> None:
     if args.batch_size < 1:
         parser.error("--batch-size must be >= 1")
 
-    cfg = load_config(args.config)
+    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
 
     if args.run_batch:
         if not args.mols:
