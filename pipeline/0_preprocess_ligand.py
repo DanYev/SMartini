@@ -1,7 +1,12 @@
 import os
 import sys
+from pathlib import Path
 
-# Allow `python 0_preprocess_ligand.py <MOLNAME>` in addition to SM_MOLNAME.
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+# Allow `python pipeline/0_preprocess_ligand.py <MOLNAME>` in addition to SM_MOLNAME.
 if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
     os.environ.setdefault("SM_MOLNAME", sys.argv[1])
 
@@ -133,7 +138,7 @@ def process_to_ff():
     # Print chemical information (rings, formula, etc.) to screen + info.txt
     print_ligand_info(input_file, ligand_name)
 
-    ligand = Molecule.from_file(str(input_file))
+    ligand = Molecule.from_file(str(input_file), allow_undefined_stereo=True)
     ligand.assign_partial_charges("gasteiger")
     openff_version = "openff-2.2.1"
     smirnoff = SMIRNOFFTemplateGenerator(molecules=[ligand], forcefield=openff_version)

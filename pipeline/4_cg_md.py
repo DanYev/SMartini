@@ -2,6 +2,11 @@ import logging
 import shutil
 import sys
 from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import smartini
 import MDAnalysis as mda
 from smartini.utils import cd, clean_dir, get_ntomp, gmx
@@ -25,7 +30,7 @@ sysdir = CFG.wdir
 outdir = CFG.mol_dir
 sysname = CFG.cg_sysname
 runname = CFG.cg_runname
-data_dir = Path(__file__).resolve().parent / "smartini" / "cgmd_params"
+data_dir = Path(smartini.__file__).resolve().parent / "cgmd_params"
 
 # Compute NSTEPS from config
 NSTEPS = int(CFG.cg_total_time_ns * 1e3 / CFG.cg_dt)

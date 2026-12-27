@@ -11,16 +11,16 @@ already-completed lambda windows).
 
 Usage:
     # Preview batches without submitting
-    python free_energy/submit_batches.py --dry-run
+    python free_energy/submit_fe_batches.py --dry-run
 
-    # Submit all 100 compounds in batches of 5 (20 SLURM jobs)
-    python free_energy/submit_batches.py
+    # Submit all fitted compounds in batches of 5 (20 SLURM jobs)
+    python free_energy/submit_fe_batches.py --require-fitted --skip-completed
 
     # Custom batch size, subset, or SLURM wall time (htc max is 04:00:00; use --partition public for >4h)
-    python free_energy/submit_batches.py -n 5 --subset smiles_sized --time 04:00:00
+    python free_energy/submit_fe_batches.py -n 5 --subset smiles_sized --time 04:00:00
 
     # Run locally instead of sbatch (for testing)
-    python free_energy/submit_batches.py --local --mols SMI006 SDF001 -n 2
+    python free_energy/submit_fe_batches.py --local --mols SMI006 SDF001 -n 2
 """
 
 from __future__ import annotations
@@ -173,6 +173,13 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]
+    if args.require_fitted:
+        before = len(mol_ids)
+        mol_ids = [m for m in mol_ids if (cfg.molecules_dir / m / f"{m}.itp").exists()]
+        logger.info("Filtered to %d/%d molecules with AA-fitted <MOL>.itp.", len(mol_ids), before)
+        if not mol_ids:
+            logger.warning("No fitted <MOL>.itp files found yet. Run submit_fit_batches.py first.")
+            return
     if args.skip_completed:
         before = len(mol_ids)
         mol_ids = [m for m in mol_ids if not _is_mol_completed(m, args.solvents, cfg)]
@@ -208,7 +215,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     for b_idx, batch in enumerate(batches, start=1):
         tag = f"fe_b{b_idx:03d}_{batch[0]}-{batch[-1]}"
         py_args = [
-            str(FE_DIR / "submit_batches.py"),
+            str(FE_DIR / "submit_fe_batches.py"),
             "--run-batch",
             "--mols", *batch,
             "--stages", *args.stages,
@@ -271,6 +278,7 @@ def main() -> None:
         "--solvents", nargs="+", default=["water", "octanol"], choices=["water", "octanol"],
         help="Solvent legs to run (default: water octanol)",
     )
+    parser.add_argument("--require-fitted", action="store_true", help="Only include molecules with an AA-fitted <MOL>.itp")
     parser.add_argument("--skip-completed", action="store_true", help="Skip molecules with finished legs")
     parser.add_argument("--eq-nsteps", type=int, default=None, help="Override EQ nsteps")
     parser.add_argument("--prod-nsteps", type=int, default=None, help="Override PROD nsteps")

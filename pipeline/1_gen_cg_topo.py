@@ -1,7 +1,12 @@
 import os
 import sys
+from pathlib import Path
 
-# Allow `python 1_gen_cg_topo.py <MOLNAME>` in addition to SM_MOLNAME.
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+# Allow `python pipeline/1_gen_cg_topo.py <MOLNAME>` in addition to SM_MOLNAME.
 if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
     os.environ.setdefault("SM_MOLNAME", sys.argv[1])
 
@@ -23,10 +28,10 @@ smartini.setup_logging(level=logging.INFO)
 def gen_aa_molecule(molname, from_file=None, from_smiles=None):
     if from_file is not None:
         logger.info("Reading molecule from file: %s", from_file)
-        mol = Molecule.from_file(str(from_file))
+        mol = Molecule.from_file(str(from_file), allow_undefined_stereo=True)
     elif from_smiles is not None:
         logger.info("Generating molecule from SMILES: %s", from_smiles)
-        mol = Molecule.from_smiles(from_smiles)
+        mol = Molecule.from_smiles(from_smiles, allow_undefined_stereo=True)
         mol.generate_conformers(n_conformers=1)
     else:
         raise ValueError("Must provide either from_file or from_smiles")

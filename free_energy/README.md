@@ -19,35 +19,39 @@ python free_energy/0_prep_solvents.py
 ```
 Creates `free_energy/work/solvents/water_box.gro` and equilibrated `wet_octanol_box.gro`.
 
-### 1. Coarse-grain test-set compounds with SMartini
+### 1. Run AA MD + initial CG in GPU batches (`pipeline/` steps 0 → 1 → 2, 2 ns AA MD)
 ```bash
-# All 100 compounds (50 size-stratified SMILES + 50 random SDFs)
-python free_energy/1_cg_molecules.py
+# Preview GPU batches of n=5 molecules
+python free_energy/submit_aamd_batches.py --dry-run
 
-# Or a subset / specific IDs
-python free_energy/1_cg_molecules.py --mols SMI006 SDF001
+# Submit all 100 compounds (2 ns OpenMM AA MD on GPUs, 20 jobs on htc)
+python free_energy/submit_aamd_batches.py --skip-completed
 ```
-Generates `<MOL_ID>_initial.itp`, `<MOL_ID>.pdb`, `<MOL_ID>.map` in `free_energy/work/molecules/<MOL_ID>/`. If an AA-refined `<MOL_ID>.itp` exists in that directory, Step 2 uses it automatically.
 
-### 2. Set up water & octanol TI/BAR/MBAR legs
+### 2. Run bonded parameter fitting in CPU batches (`pipeline/` steps 3 → 4/5 loop)
 ```bash
-python free_energy/2_setup_fe.py --mols SMI006 SDF001
+# Preview fitting batches for molecules with completed AA MD
+python free_energy/submit_fit_batches.py --dry-run --require-aamd --skip-completed
+
+# Submit fitting batches (Boltzmann inversion + 3 CG-MD refinement cycles, matching martinize_ligand.sh)
+python free_energy/submit_fit_batches.py --require-aamd --skip-completed
 ```
-Builds solvated boxes, `system.top`, `system.ndx`, and per-lambda `em.mdp`, `eq.mdp`, `prod.mdp` (with `calc-lambda-neighbors = -1`).
+Produces AA-fitted `<MOL_ID>.itp` inside `free_energy/work/molecules/<MOL_ID>/`.
 
-### 3. Run free energy simulations (batched SLURM or local)
+*(Alternatively, for quick initial-CG-only runs without AA fitting, `python free_energy/1_cg_molecules.py` and `python free_energy/2_setup_fe.py` still work standalone.)*
+
+### 3. Run water vs. octanol free energy calculations in CPU batches
 ```bash
-# Preview SLURM batches of n=5 molecules (20 jobs for all 100 compounds)
-python free_energy/submit_batches.py --dry-run
+# Preview FE batches of n=5 molecules (uses AA-fitted <MOL_ID>.itp automatically)
+python free_energy/submit_fe_batches.py --dry-run --require-fitted --skip-completed
 
-# Submit all compounds in batches of 5 (runs cg -> setup -> run per batch via reforge.cli.sbatch)
-python free_energy/submit_batches.py
+# Submit all fitted compounds (default: 2 CPUs, 2G RAM, 04:00:00 on htc)
+python free_energy/submit_fe_batches.py --require-fitted --skip-completed
 
-# Or customize batch size / subset / resources (default: 2 CPUs, 2G RAM, 04:00:00 on htc;
-# for max CPU efficiency use --cpus 1 --ntomp 1 -n 3)
-python free_energy/submit_batches.py -n 5 --subset smiles_sized --skip-completed --cpus 2 --mem 2G --time 04:00:00
+# Or customize batch size / resources (e.g. max CPU efficiency: --cpus 1 -n 3)
+python free_energy/submit_fe_batches.py -n 5 --subset smiles_sized --skip-completed --cpus 2 --mem 2G --time 04:00:00
 
-# Single-molecule local run (after steps 1 & 2)
+# Single-molecule local run
 python free_energy/3_run_fe.py --mode local --mols SMI006
 ```
 

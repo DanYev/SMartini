@@ -59,7 +59,7 @@ conda_env: smartini
 ntomp: 2
 mdrun_extra_args: "-nb cpu"      # Small ~400-900 bead CG boxes peak in efficiency at 1-2 CPU cores
 
-# SLURM defaults (used by 3_run_fe.py --mode slurm and submit_batches.py)
+# SLURM defaults (used by 3_run_fe.py, submit_fe_batches.py, submit_aamd_batches.py, submit_fit_batches.py)
 slurm:
   partition: htc
   qos: public
@@ -68,3 +68,17 @@ slurm:
   cpus_per_task: 2               # 2 CPUs fits n=5 in ~2.5-3.2h on htc (or use 1 CPU with -n 3)
   mem: "2G"                      # Peak RSS is ~550-650 MB (CG step); gmx mdrun uses ~45 MB
   gres: ""                       # Set to "gpu:1" if running on GPU nodes
+  aamd:
+    partition: htc
+    qos: public
+    time: "04:00:00"
+    cpus_per_task: 2
+    mem: "4G"
+    gres: "gpu:1"                # 2 ns OpenMM AA MD on GPU
+  fit:
+    partition: htc
+    qos: public
+    time: "04:00:00"
+    cpus_per_task: 2
+    mem: "2G"
+    gres: ""

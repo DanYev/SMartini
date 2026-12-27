@@ -23,6 +23,10 @@ else
     export PATH="/home/dyangali/.conda/envs/smartini/bin:${PATH}"
 fi
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-2}"
+
 echo "Job started at: $(date)" >&2
 echo "Host: $(hostname)" >&2
 echo "GROMACS: $(which gmx || which gmx_mpi)" >&2

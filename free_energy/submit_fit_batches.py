@@ -1,0 +1,358 @@
+#!/usr/bin/env python
+"""Batch SLURM submission & execution for SMartini bonded fitting (pipeline steps 3 -> 4/5 loop).
+
+Runs the remainder of the SMartini ``pipeline/`` (matching ``martinize_ligand.sh``)
+for molecules whose AA MD (``submit_aamd_batches.py``) has finished, splitting
+them into batches of ``n`` molecules (default ``n=5``) via ``reforge.cli.dojob`` / ``sbatch``.
+
+For each molecule in a batch:
+  3. ``pipeline/3_boltz_inv.py [plot]``            (initial Boltzmann inversion -> ``<MOL>.itp``)
+  4-5. Repeat ``nruns`` times (default 3):
+       - ``pipeline/4_cg_md.py nsteps <cg_nsteps>`` (default 200000 steps = 2 ns CG MD)
+       - ``pipeline/5_cgmd_upd.py [plot]``          (update bonded params from CG vs AA mismatch)
+
+Single-bead molecules (0 bonds/angles/dihedrals) have no bonded terms to fit;
+their ``<MOL>_initial.itp`` is copied directly to ``<MOL>.itp``.
+
+Usage:
+    # Preview fitting batches without submitting
+    python free_energy/submit_fit_batches.py --dry-run --require-aamd --skip-completed
+
+    # Submit fitting batches of 5 (CPU-only on htc: 2 CPUs, 2G RAM, 04:00:00)
+    python free_energy/submit_fit_batches.py --require-aamd --skip-completed
+
+    # Customize refinement cycles / CG MD length / plotting
+    python free_energy/submit_fit_batches.py -n 5 --nruns 3 --cg-nsteps 200000 --plot
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import logging
+import os
+import shutil
+import subprocess as sp
+import sys
+import traceback
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from reforge.cli import dojob
+
+from free_energy.fe_config import FE_DIR, FEConfig, load_config, load_test_set, parse_itp_info
+
+logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
+logger = logging.getLogger("pipeline.fit_batch")
+
+PIPELINE_DIR = REPO_ROOT / "pipeline"
+
+
+def _chunked(items: list[Any], size: int) -> list[list[Any]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
+
+
+def _has_aamd(mol_id: str, cfg: FEConfig) -> bool:
+    mol_dir = cfg.molecules_dir / mol_id
+    return (
+        (mol_dir / "aa_md" / "samples.xtc").exists()
+        and (mol_dir / "aa_md" / "topology.pdb").exists()
+        and (mol_dir / f"{mol_id}_initial.itp").exists()
+        and (mol_dir / f"{mol_id}.map").exists()
+    )
+
+
+def _is_fit_completed(mol_id: str, cfg: FEConfig) -> bool:
+    mol_dir = cfg.molecules_dir / mol_id
+    return (mol_dir / f"{mol_id}.itp").exists() and (mol_dir / "fit_done.json").exists()
+
+
+def _ensure_pipeline_base_config(cfg: FEConfig) -> Path:
+    out_cfg = cfg.work_dir / "pipeline_base_config.yaml"
+    if out_cfg.exists():
+        return out_cfg
+    root_cfg_path = REPO_ROOT / "config.yaml"
+    with open(root_cfg_path, "r", encoding="utf-8") as fh:
+        base_data = yaml.safe_load(fh) or {}
+    base_data["systems_dir"] = str(cfg.molecules_dir.resolve())
+    base_data["temperature"] = float(cfg.temperature)
+    base_data["use_vsites"] = bool(cfg.use_vsites)
+    cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_cfg, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(base_data, fh, sort_keys=False)
+    return out_cfg
+
+
+def _run_pipeline_step(
+    script_name: str,
+    mol_id: str,
+    base_cfg_path: Path,
+    extra_args: list[str] | None = None,
+    ntomp: int | None = None,
+) -> None:
+    script_path = PIPELINE_DIR / script_name
+    if not script_path.exists():
+        raise FileNotFoundError(f"Missing pipeline script: {script_path}")
+
+    env = os.environ.copy()
+    env["SM_MOLNAME"] = mol_id
+    env["SM_BASE_CONFIG"] = str(base_cfg_path.resolve())
+    env.pop("SM_CONFIG_YML", None)
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{existing_pp}" if existing_pp else str(REPO_ROOT)
+    if ntomp is not None:
+        env["OMP_NUM_THREADS"] = str(ntomp)
+
+    cmd = [sys.executable, str(script_path)] + (extra_args or [])
+    logger.info("[%s] Running %s", mol_id, " ".join(cmd))
+    sp.run(cmd, cwd=str(REPO_ROOT), env=env, check=True)
+
+
+def run_fit_batch_worker(
+    mol_ids: list[str],
+    cfg: FEConfig,
+    nruns: int,
+    cg_nsteps: int,
+    make_plots: bool = False,
+    ntomp: int | None = None,
+    force: bool = False,
+) -> None:
+    base_cfg_path = _ensure_pipeline_base_config(cfg)
+
+    succeeded: list[str] = []
+    failed: list[tuple[str, str]] = []
+
+    logger.info(
+        "Starting bonded-fitting batch of %d molecules (%s) | nruns=%d | cg_nsteps=%d | plot=%s",
+        len(mol_ids), ", ".join(mol_ids), nruns, cg_nsteps, make_plots,
+    )
+
+    for mol_id in mol_ids:
+        mol_dir = cfg.molecules_dir / mol_id
+        if not force and _is_fit_completed(mol_id, cfg):
+            logger.info("[%s] Bonded fitting already completed, skipping.", mol_id)
+            succeeded.append(mol_id)
+            continue
+
+        if not _has_aamd(mol_id, cfg):
+            msg = "missing AA-MD outputs (run submit_aamd_batches.py first)"
+            logger.error("[%s] %s", mol_id, msg)
+            failed.append((mol_id, msg))
+            continue
+
+        try:
+            init_itp = mol_dir / f"{mol_id}_initial.itp"
+            itp_info = parse_itp_info(init_itp)
+            n_beads = int(itp_info["n_beads"])
+
+            if n_beads <= 1:
+                logger.info("[%s] Single-bead molecule (%d bead); copying initial ITP to %s.itp", mol_id, n_beads, mol_id)
+                shutil.copy2(init_itp, mol_dir / f"{mol_id}.itp")
+            else:
+                # Clear stale cached internal_coords when forcing re-fit
+                if force:
+                    (mol_dir / "internal_coords.pkl").unlink(missing_ok=True)
+
+                # Step 3: Initial Boltzmann inversion from AA trajectory
+                step3_args = ["plot"] if make_plots else []
+                _run_pipeline_step("3_boltz_inv.py", mol_id, base_cfg_path, extra_args=step3_args, ntomp=ntomp)
+
+                # Steps 4 & 5: Iterative CG MD refinement loop (matches martinize_ligand.sh)
+                for cycle in range(1, nruns + 1):
+                    logger.info("[%s] CG MD refinement cycle %d/%d", mol_id, cycle, nruns)
+                    step4_args = ["nsteps", str(cg_nsteps)]
+                    if cycle > 1 and (mol_dir / "cg_md" / "system.gro").exists():
+                        step4_args.append("md")
+                    _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
+                    step5_args = ["plot"] if make_plots else []
+                    _run_pipeline_step("5_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
+
+            marker = {
+                "mol_id": mol_id,
+                "n_beads": n_beads,
+                "nruns": nruns if n_beads > 1 else 0,
+                "cg_nsteps": cg_nsteps if n_beads > 1 else 0,
+                "fitted_itp": str(mol_dir / f"{mol_id}.itp"),
+                "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            }
+            (mol_dir / "fit_done.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")
+            succeeded.append(mol_id)
+            logger.info("[%s] Bonded parameter fitting complete -> %s.itp", mol_id, mol_id)
+        except (Exception, SystemExit) as exc:
+            err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
+            logger.error("[%s] Failed in fitting batch: %s", mol_id, err_msg)
+            logger.debug(traceback.format_exc())
+            failed.append((mol_id, err_msg))
+
+    logger.info(
+        "Fitting batch finished: %d/%d succeeded (%s); %d failed (%s)",
+        len(succeeded),
+        len(mol_ids),
+        ", ".join(succeeded) if succeeded else "none",
+        len(failed),
+        ", ".join(f"{m}: {e}" for m, e in failed) if failed else "none",
+    )
+    if failed and not succeeded:
+        sys.exit(1)
+
+
+def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
+    rows = load_test_set(
+        cfg.test_set_csv,
+        subset=args.subset,
+        mol_ids=args.mols,
+        limit=args.limit,
+    )
+    if not rows:
+        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        sys.exit(1)
+
+    mol_ids = [r["mol_id"] for r in rows]
+    if args.require_aamd:
+        before = len(mol_ids)
+        mol_ids = [m for m in mol_ids if _has_aamd(m, cfg)]
+        logger.info("Filtered to %d/%d molecules with completed AA-MD outputs.", len(mol_ids), before)
+        if not mol_ids:
+            logger.warning("No molecules have completed AA-MD outputs yet. Run submit_aamd_batches.py first.")
+            return
+
+    if args.skip_completed:
+        before = len(mol_ids)
+        mol_ids = [m for m in mol_ids if not _is_fit_completed(m, cfg)]
+        logger.info("Skipping %d already-fitted molecules (%d remaining).", before - len(mol_ids), len(mol_ids))
+        if not mol_ids:
+            logger.info("All selected molecules are already fitted.")
+            return
+
+    batches = _chunked(mol_ids, args.batch_size)
+    job_script = FE_DIR / "run_fe_job.sh"
+    if not job_script.exists():
+        raise FileNotFoundError(f"Missing SLURM wrapper script: {job_script}")
+
+    slurm_log_dir = cfg.work_dir / "slurm_logs"
+    slurm_log_dir.mkdir(parents=True, exist_ok=True)
+
+    fit_slurm = cfg.slurm.get("fit", {}) if isinstance(cfg.slurm.get("fit"), dict) else {}
+    partition = args.partition or fit_slurm.get("partition", cfg.slurm.get("partition", "htc"))
+    qos = args.qos or fit_slurm.get("qos", cfg.slurm.get("qos", "public"))
+    wall_time = args.time or fit_slurm.get("time", "04:00:00")
+    cpus = str(args.cpus or fit_slurm.get("cpus_per_task", cfg.slurm.get("cpus_per_task", 2)))
+    mem = args.mem or fit_slurm.get("mem", cfg.slurm.get("mem", "2G"))
+    gres = args.gres if args.gres is not None else fit_slurm.get("gres", "")
+
+    logger.info(
+        "Prepared %d fitting batches (batch_size=%d, nruns=%d, cg_nsteps=%d) covering %d molecules | mode=%s",
+        len(batches),
+        args.batch_size,
+        args.nruns,
+        args.cg_nsteps,
+        len(mol_ids),
+        "dry-run" if args.dry_run else ("local" if args.local else "slurm"),
+    )
+
+    for b_idx, batch in enumerate(batches, start=1):
+        tag = f"fit_b{b_idx:03d}_{batch[0]}-{batch[-1]}"
+        py_args = [
+            str(FE_DIR / "submit_fit_batches.py"),
+            "--run-batch",
+            "--mols", *batch,
+            "--nruns", str(args.nruns),
+            "--cg-nsteps", str(args.cg_nsteps),
+        ]
+        if args.config:
+            py_args.extend(["--config", str(Path(args.config).resolve())])
+        effective_ntomp = args.ntomp if args.ntomp is not None else args.cpus
+        if effective_ntomp is not None:
+            py_args.extend(["--ntomp", str(effective_ntomp)])
+        if args.plot:
+            py_args.append("--plot")
+        if args.force:
+            py_args.append("--force")
+
+        sb_kwargs: dict[str, str] = {
+            "p": partition,
+            "q": qos,
+            "t": wall_time,
+            "c": cpus,
+            "mem": mem,
+            "J": tag,
+            "o": str(slurm_log_dir / f"{tag}.%A.out"),
+            "e": str(slurm_log_dir / f"{tag}.%A.err"),
+        }
+        if gres:
+            sb_kwargs["gres"] = gres
+
+        if args.dry_run:
+            gres_str = f" --gres={gres}" if gres else ""
+            logger.info(
+                "[DRY-RUN] Batch %02d/%02d (%s): sbatch -p %s -q %s -t %s -c %s --mem=%s%s -J %s %s %s",
+                b_idx, len(batches), ", ".join(batch),
+                partition, qos, wall_time, cpus, mem, gres_str, tag,
+                job_script.name, " ".join(py_args),
+            )
+        else:
+            logger.info(
+                "Submitting fitting batch %02d/%02d (%d mols: %s)...",
+                b_idx, len(batches), len(batch), ", ".join(batch),
+            )
+            dojob(not args.local, str(job_script), *py_args, **sb_kwargs)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Submit SMartini bonded-fitting pipeline jobs (steps 3 -> 4/5 loop) in batches (default n=5)."
+    )
+    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
+    parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
+    parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
+    parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")
+    parser.add_argument("--nruns", type=int, default=3, help="Number of CG MD update cycles (default: 3, as in martinize_ligand.sh)")
+    parser.add_argument("--cg-nsteps", type=int, default=200000, help="CG MD steps per refinement cycle (default: 200000 = 2 ns)")
+    parser.add_argument("--plot", action="store_true", help="Generate AA/CG internal-coordinate diagnostic plots")
+    parser.add_argument("--require-aamd", action="store_true", help="Only include molecules with completed AA-MD outputs")
+    parser.add_argument("--skip-completed", action="store_true", help="Skip molecules that already finished fitting")
+    parser.add_argument("--ntomp", type=int, default=None, help="Override OpenMP threads for CG MD")
+    parser.add_argument("--force", action="store_true", help="Re-run fitting even if fit_done.json exists")
+    # SLURM overrides
+    parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default: 04:00:00)")
+    parser.add_argument("--cpus", type=int, default=None, help="SLURM cpus-per-task (default: 2)")
+    parser.add_argument("--mem", type=str, default=None, help="SLURM memory (default: 2G)")
+    parser.add_argument("--partition", type=str, default=None, help="SLURM partition (default: htc)")
+    parser.add_argument("--qos", type=str, default=None, help="SLURM QoS (default: public)")
+    parser.add_argument("--gres", type=str, default=None, help="SLURM gres (default: none / CPU)")
+    # Modes
+    parser.add_argument("--dry-run", action="store_true", help="Preview batch commands without submitting")
+    parser.add_argument("--local", action="store_true", help="Run locally via bash instead of sbatch")
+    parser.add_argument("--run-batch", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    if args.batch_size < 1:
+        parser.error("--batch-size must be >= 1")
+
+    cfg = load_config(args.config)
+    if args.run_batch:
+        if not args.mols:
+            parser.error("--run-batch requires --mols")
+        run_fit_batch_worker(
+            mol_ids=args.mols,
+            cfg=cfg,
+            nruns=args.nruns,
+            cg_nsteps=args.cg_nsteps,
+            make_plots=args.plot,
+            ntomp=args.ntomp,
+            force=args.force,
+        )
+    else:
+        submit_fit_batches(args, cfg)
+
+
+if __name__ == "__main__":
+    main()
