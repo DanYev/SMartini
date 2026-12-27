@@ -131,10 +131,11 @@ def run_batch_worker(
 
             succeeded.append(mol_id)
             logger.info("[%s] Batch stages completed successfully.", mol_id)
-        except Exception as exc:
-            logger.error("[%s] Failed in batch: %s", mol_id, exc)
+        except (Exception, SystemExit) as exc:
+            err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
+            logger.error("[%s] Failed in batch: %s", mol_id, err_msg)
             logger.debug(traceback.format_exc())
-            failed.append((mol_id, str(exc)))
+            failed.append((mol_id, err_msg))
 
     logger.info(
         "Batch finished: %d/%d succeeded (%s); %d failed (%s)",
@@ -191,7 +192,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     slurm_cfg = cfg.slurm
     wall_time = args.time or slurm_cfg.get("batch_time", slurm_cfg.get("time", "04:00:00"))
     cpus = str(args.cpus or slurm_cfg.get("cpus_per_task", cfg.ntomp))
-    mem = args.mem or slurm_cfg.get("mem", "8G")
+    mem = args.mem or slurm_cfg.get("mem", "2G")
     partition = args.partition or slurm_cfg.get("partition", "htc")
     qos = args.qos or slurm_cfg.get("qos", "public")
     gres = args.gres if args.gres is not None else slurm_cfg.get("gres", "")
@@ -219,8 +220,9 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             py_args.extend(["--eq-nsteps", str(args.eq_nsteps)])
         if args.prod_nsteps is not None:
             py_args.extend(["--prod-nsteps", str(args.prod_nsteps)])
-        if args.ntomp is not None:
-            py_args.extend(["--ntomp", str(args.ntomp)])
+        effective_ntomp = args.ntomp if args.ntomp is not None else args.cpus
+        if effective_ntomp is not None:
+            py_args.extend(["--ntomp", str(effective_ntomp)])
         if args.force:
             py_args.append("--force")
 
@@ -277,7 +279,7 @@ def main() -> None:
     # SLURM overrides
     parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default from config: 04:00:00 for htc)")
     parser.add_argument("--cpus", type=int, default=None, help="SLURM cpus-per-task")
-    parser.add_argument("--mem", type=str, default=None, help="SLURM memory (e.g. 8G)")
+    parser.add_argument("--mem", type=str, default=None, help="SLURM memory (default from config: 2G)")
     parser.add_argument("--partition", type=str, default=None, help="SLURM partition")
     parser.add_argument("--qos", type=str, default=None, help="SLURM QoS")
     parser.add_argument("--gres", type=str, default=None, help="SLURM gres (e.g. gpu:1)")

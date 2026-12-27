@@ -4,8 +4,8 @@
 #SBATCH --qos=public
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4
-#SBATCH --mem=8G
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=2G
 #SBATCH -o free_energy/work/slurm_logs/fe.%A.out
 #SBATCH -e free_energy/work/slurm_logs/fe.%A.err
 

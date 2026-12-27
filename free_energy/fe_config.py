@@ -49,9 +49,9 @@ class FEConfig:
     solute_pad_nm: float = 1.5
     solvate_radius_nm: float = 0.21
     dt: float = 0.010
-    em_nsteps: int = 5000
-    eq_nsteps: int = 50000
-    prod_nsteps: int = 500000
+    em_nsteps: int = 1000
+    eq_nsteps: int = 10000
+    prod_nsteps: int = 100000
     nstdhdl: int = 100
     discard_ps: float = 50.0
     vdw_lambdas: list[float] = field(
@@ -68,17 +68,18 @@ class FEConfig:
     sc_sigma: float = 0.30
     use_vsites: bool = False
     logp_file: str = "logP_smi_extended.dat"
-    gmx_module: str = "gromacs/2023.4-gpu"
+    gmx_module: str = "gromacs-2023.3-openmpi-cuda-qx"
     conda_env: str = "smartini"
-    ntomp: int = 4
+    ntomp: int = 2
     mdrun_extra_args: str = "-nb cpu"
     slurm: dict[str, Any] = field(
         default_factory=lambda: {
             "partition": "htc",
             "qos": "public",
             "time": "04:00:00",
-            "cpus_per_task": 4,
-            "mem": "8G",
+            "batch_time": "04:00:00",
+            "cpus_per_task": 2,
+            "mem": "2G",
             "gres": "",
         }
     )
