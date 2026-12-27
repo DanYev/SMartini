@@ -55,14 +55,27 @@ python free_energy/submit_fe_batches.py -n 5 --subset smiles_sized --skip-comple
 python free_energy/3_run_fe.py --mode local --mols SMI006
 ```
 
-### 4. Analyze TI / BAR / MBAR & generate comparison plots
+### 4. Analyze Octanol–Water Free Energies ($\Delta G_{O \to W}$) & TI / BAR / MBAR
 ```bash
 python free_energy/4_analyze_fe.py --gmx-bar
 ```
-Writes `fe_legs.csv`, `fe_summary.csv`, and plots (`logp_parity.png`, `estimator_comparison.png`, `error_by_size.png`, and per-molecule `dhdl_profiles/<MOL_ID>_dhdl.png`) to `free_energy/work/results/`.
+Writes `fe_legs.csv`, `fe_summary.csv`, `fe_report.md`, and plots (`fe_octanol_parity.png`, `estimator_comparison.png`, `error_by_size.png`, and per-molecule `dhdl_profiles/<MOL_ID>_dhdl.png`) to `free_energy/work/results/`.
+
+### 5. Compute All-Atom vs. CG SASA (from fitting trajectories)
+```bash
+# Default probe (0.14 nm, matching scripts/analysis.py); or pass --cg-probe 0.191 (Auto-MartiniM3)
+python free_energy/calc_sasa.py --max-frames 200
+```
+Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc}`, and `<MOL_ID>.itp` under `free_energy/work/molecules/`, and writes `sasa_summary.csv` and `sasa_report.md` to `free_energy/work/results/`.
+
+### 6. Generate Auto-MartiniM3 Figure 3 A & B plots (SASA + Octanol–Water $\Delta G$)
+```bash
+python free_energy/plot_fig3.py
+```
+Writes `fig3_sasa_fe.png` (combined 2-panel Figure 3 A & B), `fig3A_sasa.png`, and `fig3B_fe_octanol.png` to `free_energy/work/results/plots/`.
 
 ## Thermodynamic Cycle Sign Convention
 - $\lambda = 0$: solute fully coupled to solvent; $\lambda = 1$: solute decoupled (ideal gas, `couple-intramol = no`).
 - $\Delta G_{\text{solv}}(\text{solvent}) = -\Delta G_{\text{decouple}}(\text{solvent})$
-- $\Delta G_{W \to O} = \Delta G_{\text{solv}}(\text{O}) - \Delta G_{\text{solv}}(\text{W}) = \Delta G_{\text{decouple}}(\text{W}) - \Delta G_{\text{decouple}}(\text{O})$
-- $\log P_{OW} = -\Delta G_{W \to O} / (R T \ln 10)$
+- $\Delta G_{O \to W} = \Delta G_{\text{solv}}(\text{W}) - \Delta G_{\text{solv}}(\text{O}) = \Delta G_{\text{decouple}}(\text{O}) - \Delta G_{\text{decouple}}(\text{W}) = +R T \ln(10)\,\log P_{OW}$ (positive for lipophilic molecules, matching Auto-MartiniM3 Fig. 3B)
+- $\Delta G_{W \to O} = -\Delta G_{O \to W}$
