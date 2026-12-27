@@ -1,0 +1,3 @@
+mol_id,subset,input_type,smiles,exp_logp,heavy_atoms,size_bin,status,moltype,n_beads,bead_types,total_charge,itp_file,pdb_file,error
+SMI006,smiles_sized,smiles,Cc1ccccc1,2.73,7,XS_5-8,ok,SMI006,3,TC4 TC5 SC5,0.0,/home/dyangali/smartini/free_energy/work/molecules/SMI006/SMI006_initial.itp,/home/dyangali/smartini/free_energy/work/molecules/SMI006/SMI006.pdb,
+SDF001,sdf_random,sdf,O=C(O)Cc1ccc(F)cc1,1.55,11,S_9-13,ok,SDF001,5,TC5 TX1 TC5 SN6d TC4,0.0,/home/dyangali/smartini/free_energy/work/molecules/SDF001/SDF001_initial.itp,/home/dyangali/smartini/free_energy/work/molecules/SDF001/SDF001.pdb,

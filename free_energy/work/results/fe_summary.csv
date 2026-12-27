@@ -1,0 +1,2 @@
+mol_id,subset,input_type,smiles,name,heavy_atoms,n_beads,size_bin,exp_logp,dg_solv_water_mbar,dg_solv_water_err,dg_solv_octanol_mbar,dg_solv_octanol_err,dg_wo_ti,dg_wo_ti_err,logp_ti,logp_ti_err,dg_wo_bar,dg_wo_bar_err,logp_bar,logp_bar_err,dg_wo_mbar,dg_wo_mbar_err,logp_mbar,logp_mbar_err,err_mbar_minus_exp
+SMI006,smiles_sized,smiles,Cc1ccccc1,Toluene,7,3,XS_5-8,2.73,8.289090331934505,0.4717938732097695,-9.667282093118084,0.44659416597018936,-17.6116,0.8184,3.0664,0.1425,-17.2225,0.3885,2.9986,0.0676,-17.9564,0.6496,3.1264,0.1131,0.3964

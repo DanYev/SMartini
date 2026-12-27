@@ -83,3 +83,18 @@ slurm*.err
 **/systems/
 **/aa_md*/
 **/cg_md*/
+
+# ---- Free energy simulations (ignore trajectory/run junk, keep results) ----
+free_energy/work/*
+!free_energy/work/cg_summary.csv
+!free_energy/work/results/
+!free_energy/work/results/**
+*.xtc
+*.trr
+*.edr
+*.tpr
+*.cpt
+*.xvg
+mdout.mdp
+\#*\#
+step*.pdb

@@ -1,0 +1,723 @@
+#!/usr/bin/env python
+"""Step 4: Analyze water & octanol TI/BAR/MBAR free energies, compute logP, and plot.
+
+Reads ``prod_dhdl.xvg`` across all lambda windows for each completed leg and
+computes decoupling free energies (kJ/mol) with three estimators:
+1. **TI**   : Trapezoidal thermodynamic integration of <dH/dlambda> with block-error propagation.
+2. **BAR**  : Exact Bennett Acceptance Ratio across adjacent windows (plus optional ``gmx bar`` check).
+3. **MBAR** : Exact Multistate Bennett Acceptance Ratio (Shirts & Chodera 2008) from the full
+              reduced potential energy matrix u_kn (uses pymbar if installed, otherwise built-in
+              exact SciPy/NumPy L-BFGS-B + asymptotic covariance solver).
+
+Thermodynamic cycle (lambda=0 coupled -> lambda=1 ideal gas):
+    dG_solv(solvent) = -dG_decouple(solvent)
+    dG_W->O          = dG_solv(octanol) - dG_solv(water)
+                     = dG_decouple(water) - dG_decouple(octanol)
+    logP_calc        = -dG_W->O / (R * T * ln(10))
+
+Outputs (in ``<work_dir>/results/``):
+- ``fe_legs.csv``      : Per-molecule, per-solvent decoupling/solvation free energies (TI/BAR/MBAR)
+- ``fe_summary.csv``   : Per-molecule dG_W->O, logP_calc (TI/BAR/MBAR), exp_logp, errors, metadata
+- ``plots/logp_parity.png``          : Predicted vs. experimental logP parity plot with metrics
+- ``plots/estimator_comparison.png`` : TI vs. BAR vs. MBAR consistency plot
+- ``plots/error_by_size.png``        : logP error vs. heavy-atom / CG-bead count
+- ``plots/dhdl_profiles/<MOL_ID>_dhdl.png`` : Per-molecule <dH/dlambda> curves (water & octanol)
+
+Usage:
+    conda activate smartini
+    python free_energy/4_analyze_fe.py [--mols SMI006 ...] [--gmx-bar]
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import logging
+import math
+import re
+import shutil
+import subprocess as sp
+import sys
+from pathlib import Path
+from typing import Any
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy import optimize, stats
+from scipy.special import logsumexp
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from reforge.cli import resolve_gmx_callable
+
+from free_energy.fe_config import (
+    FEConfig,
+    GAS_CONSTANT_KJ,
+    _clean_mpi_env,
+    load_config,
+    load_test_set,
+)
+
+logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
+logger = logging.getLogger("fe.analyze")
+
+
+# =============================================================================
+# Parsing GROMACS dhdl.xvg
+# =============================================================================
+
+def parse_dhdl_xvg(xvg_path: Path, discard_ps: float = 0.0) -> dict[str, Any]:
+    """Parse a GROMACS dhdl.xvg file into time, dH/dlambda columns, and deltaH columns."""
+    legends: dict[int, str] = {}
+    data_rows: list[list[float]] = []
+
+    with open(xvg_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.startswith("@"):
+                m = re.match(r'@\s+s(\d+)\s+legend\s+"(.*)"', s)
+                if m:
+                    legends[int(m.group(1))] = m.group(2)
+                continue
+            parts = s.split()
+            try:
+                vals = [float(x) for x in parts]
+            except ValueError:
+                continue
+            if vals[0] >= discard_ps:
+                data_rows.append(vals)
+
+    if not data_rows:
+        raise ValueError(f"No data samples >= {discard_ps} ps in {xvg_path}")
+
+    arr = np.asarray(data_rows, dtype=np.float64)
+    times = arr[:, 0]
+
+    # Classify columns (s_idx corresponds to arr[:, s_idx + 1])
+    dhdl_cols: dict[str, np.ndarray] = {}
+    delta_h_cols: list[tuple[str, np.ndarray]] = []
+    for s_idx in sorted(legends.keys()):
+        leg = legends[s_idx]
+        col = arr[:, s_idx + 1]
+        leg_low = leg.lower()
+        if "total energy" in leg_low or leg_low.startswith("pv"):
+            continue
+        if "dh/d" in leg_low:
+            if "coul" in leg_low:
+                dhdl_cols["coul"] = col
+            elif "vdw" in leg_low:
+                dhdl_cols["vdw"] = col
+            else:
+                dhdl_cols[leg] = col
+        elif "to (" in leg_low or "to " in leg_low and ("h " in leg_low or "dh" in leg_low or "\\xd" in leg_low):
+            delta_h_cols.append((leg, col))
+
+    return {
+        "times": times,
+        "dhdl": dhdl_cols,
+        "delta_h": delta_h_cols,
+        "legends": legends,
+    }
+
+
+def _block_mean_se(x: np.ndarray, n_blocks: int = 5) -> tuple[float, float]:
+    """Return (mean, block-averaged standard error) to account for autocorrelation."""
+    x = np.asarray(x, dtype=np.float64)
+    mean = float(np.mean(x))
+    n = len(x)
+    if n < 2:
+        return mean, 0.0
+    nb = min(n_blocks, n // 2) if n >= 4 else 1
+    if nb < 2:
+        return mean, float(np.std(x, ddof=1) / math.sqrt(n))
+    trimmed = x[: (n // nb) * nb].reshape(nb, -1)
+    block_means = trimmed.mean(axis=1)
+    se = float(np.std(block_means, ddof=1) / math.sqrt(nb))
+    return mean, se
+
+
+def _stat_inefficiency(x: np.ndarray) -> float:
+    """Estimate statistical inefficiency g >= 1 via initial positive autocorrelation."""
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x)
+    if n < 20:
+        return 1.0
+    dx = x - np.mean(x)
+    var = float(np.dot(dx, dx) / n)
+    if var < 1e-16:
+        return 1.0
+    max_lag = min(n // 4, 200)
+    g = 1.0
+    for lag in range(1, max_lag):
+        c = float(np.dot(dx[:-lag], dx[lag:]) / ((n - lag) * var))
+        if c <= 0.0:
+            break
+        g += 2.0 * (1.0 - lag / n) * c
+    return max(1.0, g)
+
+
+# =============================================================================
+# Free Energy Estimators: TI, BAR, MBAR, and gmx bar
+# =============================================================================
+
+def compute_ti(
+    parsed_states: list[dict[str, Any]],
+    coul_lambdas: list[float],
+    vdw_lambdas: list[float],
+) -> dict[str, Any]:
+    """Trapezoidal thermodynamic integration over active lambda coordinates."""
+    k = len(parsed_states)
+    total_dg = 0.0
+    total_var = 0.0
+    profiles: dict[str, dict[str, list[float]]] = {}
+
+    for comp, lam_vec in [("coul", coul_lambdas), ("vdw", vdw_lambdas)]:
+        lam = np.asarray(lam_vec, dtype=np.float64)
+        if np.allclose(np.diff(lam), 0.0):
+            continue
+        means = np.zeros(k)
+        ses = np.zeros(k)
+        for i in range(k):
+            if comp not in parsed_states[i]["dhdl"]:
+                raise KeyError(
+                    f"Component '{comp}' missing in dhdl.xvg for state {i}: "
+                    f"available={list(parsed_states[i]['dhdl'].keys())}"
+                )
+            means[i], ses[i] = _block_mean_se(parsed_states[i]["dhdl"][comp])
+
+        # Exact trapezoidal weights: w_0 = 0.5*dl_0, w_i = 0.5*(dl_{i-1}+dl_i), w_{k-1} = 0.5*dl_{k-2}
+        dl = np.diff(lam)
+        weights = np.zeros(k)
+        weights[:-1] += 0.5 * dl
+        weights[1:] += 0.5 * dl
+
+        dg_comp = float(np.dot(weights, means))
+        var_comp = float(np.dot(weights ** 2, ses ** 2))
+        total_dg += dg_comp
+        total_var += var_comp
+        profiles[comp] = {
+            "lambda": lam.tolist(),
+            "mean": means.tolist(),
+            "se": ses.tolist(),
+        }
+
+    return {
+        "dg_kj": total_dg,
+        "err_kj": math.sqrt(max(0.0, total_var)),
+        "profiles": profiles,
+    }
+
+
+def _bar_pair(du_f: np.ndarray, du_r: np.ndarray) -> tuple[float, float]:
+    """Solve exact Bennett Acceptance Ratio for reduced work arrays (in kBT).
+
+    Returns (df_kbt, se_kbt) for state j relative to state i (f_j - f_i).
+    """
+    n_f = len(du_f)
+    n_r = len(du_r)
+    ln_ratio = math.log(n_f / n_r)
+
+    def _residual(df: float) -> float:
+        # sum_f 1/(1 + exp(du_f - df + ln(n_f/n_r))) = sum_r 1/(1 + exp(du_r + df - ln(n_f/n_r)))
+        x_f = du_f - df + ln_ratio
+        x_r = du_r + df - ln_ratio
+        # Stable Fermi function via logaddexp
+        lh = np.sum(np.exp(-np.logaddexp(0.0, x_f)))
+        rh = np.sum(np.exp(-np.logaddexp(0.0, x_r)))
+        return float(lh - rh)
+
+    # Initial bracket from forward/reverse EXP averages
+    f_fwd = float(-logsumexp(-du_f) + math.log(n_f))
+    f_rev = float(logsumexp(-du_r) - math.log(n_r))
+    lo = min(f_fwd, f_rev) - 20.0
+    hi = max(f_fwd, f_rev) + 20.0
+    while _residual(lo) > 0:
+        lo -= 50.0
+    while _residual(hi) < 0:
+        hi += 50.0
+    df = float(optimize.brentq(_residual, lo, hi, xtol=1e-10, maxiter=200))
+
+    # Exact Bennett (1976) variance, adjusted for autocorrelation inefficiency
+    g_f = _stat_inefficiency(du_f)
+    g_r = _stat_inefficiency(du_r)
+    n_f_eff = max(1.0, n_f / g_f)
+    n_r_eff = max(1.0, n_r / g_r)
+
+    x_f = du_f - df + ln_ratio
+    x_r = du_r + df - ln_ratio
+    fermi_f = np.exp(-np.logaddexp(0.0, x_f))
+    fermi_r = np.exp(-np.logaddexp(0.0, x_r))
+    # Overlap denominator: <f_F(1-f_F)>_F + <f_R(1-f_R)>_R -> exact Bennett form:
+    # var(df) = (1 / <f_F * (1-f_F)>? Actually Bennett Eq. 10:)
+    # var = (1/N_eff_tot) * (1 / <f_F^2/...>) -> use exact Shirts & Chodera K=2 formula:
+    denom = float(
+        np.mean(fermi_f * (1.0 - fermi_f)) * (n_f_eff / (n_f_eff + n_r_eff))
+        + np.mean(fermi_r * (1.0 - fermi_r)) * (n_r_eff / (n_f_eff + n_r_eff))
+    )
+    if denom > 1e-12:
+        var = (1.0 / ((n_f_eff + n_r_eff) * denom)) - (1.0 / n_f_eff) - (1.0 / n_r_eff)
+        # Note: above is exact when N_f_eff == N_r_eff; general formula via 2-state MBAR H:
+        # Use exact general formula:
+        s_ff = float(np.mean(fermi_f * (1.0 - fermi_f))) * n_f_eff
+        s_rr = float(np.mean(fermi_r * (1.0 - fermi_r))) * n_r_eff
+        h_val = s_ff + s_rr
+        var = max(0.0, (1.0 / h_val) - (1.0 / n_f_eff) - (1.0 / n_r_eff)) if h_val > 1e-12 else 0.0
+    else:
+        var = 0.0
+    return df, math.sqrt(var)
+
+
+def compute_bar(parsed_states: list[dict[str, Any]], temperature: float) -> dict[str, Any]:
+    """Compute BAR free energy across all adjacent lambda pairs from delta_H columns."""
+    k = len(parsed_states)
+    beta = 1.0 / (GAS_CONSTANT_KJ * temperature)
+    total_df = 0.0
+    total_var = 0.0
+    pair_dfs: list[float] = []
+
+    for i in range(k - 1):
+        dh_i = parsed_states[i]["delta_h"]
+        dh_j = parsed_states[i + 1]["delta_h"]
+        if len(dh_i) != k or len(dh_j) != k:
+            raise ValueError(
+                f"Expected {k} delta_H columns (calc-lambda-neighbors=-1), "
+                f"got {len(dh_i)} and {len(dh_j)}"
+            )
+        du_f = beta * dh_i[i + 1][1]
+        du_r = beta * dh_j[i][1]
+        df_ij, se_ij = _bar_pair(du_f, du_r)
+        pair_dfs.append(df_ij / beta)
+        total_df += df_ij
+        total_var += se_ij ** 2
+
+    return {
+        "dg_kj": total_df / beta,
+        "err_kj": math.sqrt(total_var) / beta,
+        "pair_dg_kj": pair_dfs,
+    }
+
+
+def compute_mbar(parsed_states: list[dict[str, Any]], temperature: float) -> dict[str, Any]:
+    """Compute MBAR free energy and asymptotic uncertainty from full u_kn matrix."""
+    k = len(parsed_states)
+    beta = 1.0 / (GAS_CONSTANT_KJ * temperature)
+
+    # Subsample each state by its statistical inefficiency for accurate covariance
+    u_blocks: list[np.ndarray] = []
+    n_k_list: list[int] = []
+    for i in range(k):
+        dh_cols = parsed_states[i]["delta_h"]
+        if len(dh_cols) != k:
+            raise ValueError(
+                f"MBAR requires all {k} target states in dhdl.xvg (calc-lambda-neighbors=-1), "
+                f"found {len(dh_cols)} in state {i}."
+            )
+        # Matrix of shape (K, N_i): row j is beta * (U_j - U_i)
+        u_i = np.vstack([beta * dh_cols[j][1] for j in range(k)])
+        # Estimate statistical inefficiency from dH/dlambda or neighbor deltaH
+        probe = dh_cols[min(i + 1, k - 1)][1] if i < k - 1 else dh_cols[i - 1][1]
+        g = _stat_inefficiency(probe)
+        stride = max(1, int(round(g)))
+        if u_i.shape[1] // stride >= 20:
+            u_i = u_i[:, ::stride]
+        u_blocks.append(u_i)
+        n_k_list.append(u_i.shape[1])
+
+    u_kn = np.hstack(u_blocks)  # (K, N_total)
+    n_k = np.asarray(n_k_list, dtype=np.float64)
+
+    # Use pymbar if installed; otherwise use built-in exact MBAR solver
+    try:
+        import pymbar
+
+        mbar = pymbar.MBAR(u_kn, n_k)
+        res = mbar.compute_free_energy_differences()
+        dg_mat = res["Delta_f"] if isinstance(res, dict) else res[0]
+        err_mat = res["dDelta_f"] if isinstance(res, dict) else res[1]
+        return {
+            "dg_kj": float(dg_mat[0, k - 1] / beta),
+            "err_kj": float(err_mat[0, k - 1] / beta),
+            "f_k_kj": (dg_mat[0, :] / beta).tolist(),
+            "backend": "pymbar",
+        }
+    except ImportError:
+        pass
+
+    # Built-in exact convex MBAR objective minimization (Shirts & Chodera 2008)
+    # Minimize L(f) = sum_n log(sum_k N_k exp(f_k - u_kn)) - sum_k N_k f_k, with f_0 = 0
+    log_nk = np.log(n_k)
+
+    def _obj_and_grad(f_free: np.ndarray) -> tuple[float, np.ndarray]:
+        f = np.concatenate(([0.0], f_free))
+        log_terms = (log_nk + f)[:, None] - u_kn  # (K, N)
+        log_denom = logsumexp(log_terms, axis=0)  # (N,)
+        val = float(np.sum(log_denom) - np.dot(n_k, f))
+        # Gradient wrt f_k: sum_n N_k * exp(f_k - u_kn - log_denom_n) - N_k
+        log_p = log_terms - log_denom[None, :]
+        grad_full = np.exp(logsumexp(log_p, axis=1)) - n_k
+        return val, grad_full[1:]
+
+    # Initialize from BAR pairwise sum
+    bar_res = compute_bar(parsed_states, temperature)
+    f_init = np.cumsum(np.asarray(bar_res["pair_dg_kj"], dtype=np.float64) * beta)
+
+    opt = optimize.minimize(
+        _obj_and_grad,
+        f_init,
+        jac=True,
+        method="L-BFGS-B",
+        options={"ftol": 1e-15, "gtol": 1e-10, "maxiter": 1000},
+    )
+    f_hat = np.concatenate(([0.0], opt.x))
+
+    # Exact asymptotic covariance matrix: Cov(f) = pinv(H) - diag(1/N_k)
+    # where H = diag(N_k) - diag(N_k) (W^T W) diag(N_k) and W_{nk} = exp(f_k - u_kn) / sum_j N_j exp(f_j - u_jn)
+    log_terms = (log_nk + f_hat)[:, None] - u_kn
+    log_denom = logsumexp(log_terms, axis=0)
+    # P_{kn} = N_k W_{nk} = exp(log_terms - log_denom) -> shape (K, N)
+    p_kn = np.exp(log_terms - log_denom[None, :])
+    h_mat = np.diag(n_k) - p_kn @ p_kn.T
+    cov = np.linalg.pinv(h_mat, rcond=1e-12) - np.diag(1.0 / n_k)
+    diff_vec = np.zeros(k)
+    diff_vec[0] = -1.0
+    diff_vec[k - 1] = 1.0
+    var_0_end = float(diff_vec @ cov @ diff_vec)
+    err_0_end = math.sqrt(max(0.0, var_0_end))
+
+    return {
+        "dg_kj": float((f_hat[k - 1] - f_hat[0]) / beta),
+        "err_kj": float(err_0_end / beta),
+        "f_k_kj": (f_hat / beta).tolist(),
+        "backend": "builtin_mbar",
+    }
+
+
+def run_gmx_bar(leg_dir: Path, n_states: int, discard_ps: float) -> tuple[float | None, float | None]:
+    """Optionally cross-check BAR free energy using native ``gmx bar``."""
+    exe = resolve_gmx_callable()
+    if shutil.which(exe) is None:
+        return None, None
+    files = [str(leg_dir / f"lambda_{i:02d}" / "prod_dhdl.xvg") for i in range(n_states)]
+    cmd = [
+        exe, "bar",
+        "-f", *files,
+        "-b", f"{discard_ps:.2f}",
+        "-o", str(leg_dir / "gmx_bar.xvg"),
+        "-oi", str(leg_dir / "gmx_barint.xvg"),
+    ]
+    if Path(exe).name == "gmx_mpi":
+        with _clean_mpi_env():
+            proc = sp.run(cmd, capture_output=True, text=True)
+    else:
+        proc = sp.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        logger.warning("gmx bar failed in %s: %s", leg_dir, proc.stderr.strip()[:200])
+        return None, None
+    # Parse line like: "total   0.00 -  1.00,   DG 12.34 +/-  0.12"
+    m = re.search(r"total\s+.*?DG\s+([+-]?\d+(?:\.\d+)?)\s+\+/-\s+([+-]?\d+(?:\.\d+)?)", proc.stdout)
+    if not m:
+        return None, None
+    return float(m.group(1)), float(m.group(2))
+
+
+# =============================================================================
+# Plotting
+# =============================================================================
+
+def plot_dhdl_profile(
+    mol_id: str,
+    water_ti: dict[str, Any],
+    octanol_ti: dict[str, Any],
+    out_path: Path,
+) -> None:
+    fig, ax = plt.subplots(figsize=(6.5, 4.2), dpi=150)
+    for label, ti_res, color, marker in [
+        ("Water", water_ti, "#1f77b4", "o"),
+        ("Octanol", octanol_ti, "#d95f02", "s"),
+    ]:
+        prof = ti_res["profiles"].get("vdw") or next(iter(ti_res["profiles"].values()))
+        ax.errorbar(
+            prof["lambda"],
+            prof["mean"],
+            yerr=prof["se"],
+            label=f"{label} (dG_dec={ti_res['dg_kj']:.2f}±{ti_res['err_kj']:.2f} kJ/mol)",
+            color=color,
+            marker=marker,
+            capsize=3,
+            lw=1.6,
+        )
+    ax.axhline(0.0, color="gray", ls="--", lw=0.8)
+    ax.set_xlabel(r"$\lambda_{\mathrm{vdW}}$ (0 = coupled, 1 = decoupled)")
+    ax.set_ylabel(r"$\langle \partial H / \partial \lambda \rangle$ (kJ mol$^{-1}$)")
+    ax.set_title(f"{mol_id}: Martini 3 Decoupling Profile")
+    ax.legend(frameon=False, fontsize=9)
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
+def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) -> None:
+    if not summary_rows:
+        return
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    exp = np.array([r["exp_logp"] for r in summary_rows], dtype=float)
+    mbar = np.array([r["logp_mbar"] for r in summary_rows], dtype=float)
+    mbar_err = np.array([r["logp_mbar_err"] for r in summary_rows], dtype=float)
+    bar = np.array([r["logp_bar"] for r in summary_rows], dtype=float)
+    ti = np.array([r["logp_ti"] for r in summary_rows], dtype=float)
+    ha = np.array([r["heavy_atoms"] for r in summary_rows], dtype=float)
+    beads = np.array([r["n_beads"] for r in summary_rows], dtype=float)
+    subsets = [r["subset"] for r in summary_rows]
+
+    # 1. Parity plot (MBAR logP vs Experimental logP)
+    fig, ax = plt.subplots(figsize=(6.2, 5.8), dpi=160)
+    lo = min(float(np.min(exp)), float(np.min(mbar))) - 0.8
+    hi = max(float(np.max(exp)), float(np.max(mbar))) + 0.8
+    xs = np.linspace(lo, hi, 100)
+    ax.plot(xs, xs, "k-", lw=1.2, label="y = x")
+    ax.fill_between(xs, xs - 1.0, xs + 1.0, color="gray", alpha=0.14, label="±1.0 logP")
+
+    palette = {"smiles_sized": "#1f77b4", "sdf_random": "#e66101"}
+    for sub in sorted(set(subsets)):
+        mask = np.array([s == sub for s in subsets])
+        ax.errorbar(
+            exp[mask],
+            mbar[mask],
+            yerr=mbar_err[mask],
+            fmt="o",
+            ms=6,
+            capsize=2.5,
+            color=palette.get(sub, "#2ca02c"),
+            label=f"{sub} (n={int(np.sum(mask))})",
+            alpha=0.85,
+        )
+
+    diff = mbar - exp
+    mae = float(np.mean(np.abs(diff)))
+    rmse = float(np.sqrt(np.mean(diff ** 2)))
+    bias = float(np.mean(diff))
+    if len(exp) >= 2 and np.std(exp) > 0 and np.std(mbar) > 0:
+        r_p = float(stats.pearsonr(exp, mbar)[0])
+        r2 = r_p ** 2
+        rho = float(stats.spearmanr(exp, mbar)[0])
+        stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f}\nMAE = {mae:.2f}\nBias = {bias:+.2f}\nR² = {r2:.3f}\nρ = {rho:.3f}"
+    else:
+        stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f}\nMAE = {mae:.2f}\nBias = {bias:+.2f}"
+
+    ax.text(
+        0.04, 0.96, stats_txt,
+        transform=ax.transAxes, va="top", ha="left", fontsize=9.5,
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor="#cccccc", alpha=0.9),
+    )
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("Experimental logP")
+    ax.set_ylabel("Martini 3 Calculated logP (MBAR)")
+    ax.set_title("Martini 3 Octanol–Water Partitioning: Calculated vs. Experimental logP")
+    ax.legend(loc="lower right", frameon=True, fontsize=8.5)
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(plots_dir / "logp_parity.png")
+    plt.close(fig)
+
+    # 2. Estimator consistency: TI & BAR vs MBAR
+    fig, ax = plt.subplots(figsize=(6.0, 5.2), dpi=160)
+    lo2 = min(float(np.min(mbar)), float(np.min(bar)), float(np.min(ti))) - 0.5
+    hi2 = max(float(np.max(mbar)), float(np.max(bar)), float(np.max(ti))) + 0.5
+    ax.plot([lo2, hi2], [lo2, hi2], "k--", lw=1.0, label="Identity")
+    ax.scatter(mbar, bar, s=42, alpha=0.85, label=f"BAR vs MBAR (MAE={np.mean(np.abs(bar-mbar)):.3f})")
+    ax.scatter(mbar, ti, s=42, marker="^", alpha=0.85, label=f"TI vs MBAR (MAE={np.mean(np.abs(ti-mbar)):.3f})")
+    ax.set_xlabel("logP (MBAR)")
+    ax.set_ylabel("logP (BAR / TI)")
+    ax.set_title("Free Energy Estimator Consistency (TI vs. BAR vs. MBAR)")
+    ax.legend(frameon=True, fontsize=9)
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    fig.savefig(plots_dir / "estimator_comparison.png")
+    plt.close(fig)
+
+    # 3. Error vs molecular size (heavy atoms & CG beads)
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.3), dpi=160, sharey=True)
+    axes[0].axhline(0.0, color="gray", ls="--", lw=0.9)
+    axes[0].errorbar(ha, diff, yerr=mbar_err, fmt="o", capsize=2.5, color="#1f77b4", alpha=0.85)
+    axes[0].set_xlabel("Heavy Atom Count")
+    axes[0].set_ylabel("logP Error (Calc − Exp)")
+    axes[0].set_title("Error vs. Heavy Atoms")
+    axes[0].grid(alpha=0.25)
+
+    axes[1].axhline(0.0, color="gray", ls="--", lw=0.9)
+    axes[1].errorbar(beads, diff, yerr=mbar_err, fmt="s", capsize=2.5, color="#d95f02", alpha=0.85)
+    axes[1].set_xlabel("CG Bead Count (Martini 3)")
+    axes[1].set_title("Error vs. CG Beads")
+    axes[1].grid(alpha=0.25)
+
+    fig.suptitle("Martini 3 logP Error Scaling with Molecular Size", y=1.02)
+    fig.tight_layout()
+    fig.savefig(plots_dir / "error_by_size.png", bbox_inches="tight")
+    plt.close(fig)
+
+
+# =============================================================================
+# Main Analysis Driver
+# =============================================================================
+
+def analyze_leg(
+    mol_id: str,
+    solvent: str,
+    cfg: FEConfig,
+    use_gmx_bar: bool = False,
+) -> dict[str, Any] | None:
+    leg_dir = cfg.molecules_dir / mol_id / "fe" / solvent
+    meta_path = leg_dir / "fe_leg_meta.json"
+    if not meta_path.exists():
+        return None
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    n_states = int(meta["n_states"])
+    temp = float(meta["temperature"])
+
+    parsed: list[dict[str, Any]] = []
+    for i in range(n_states):
+        xvg = leg_dir / f"lambda_{i:02d}" / "prod_dhdl.xvg"
+        if not xvg.exists():
+            logger.warning("[%s/%s] Incomplete: missing %s", mol_id, solvent, xvg.name)
+            return None
+        parsed.append(parse_dhdl_xvg(xvg, discard_ps=cfg.discard_ps))
+
+    ti = compute_ti(parsed, meta["coul_lambdas"], meta["vdw_lambdas"])
+    bar = compute_bar(parsed, temp)
+    mbar = compute_mbar(parsed, temp)
+    gmx_bar_dg, gmx_bar_err = run_gmx_bar(leg_dir, n_states, cfg.discard_ps) if use_gmx_bar else (None, None)
+
+    return {
+        "mol_id": mol_id,
+        "solvent": solvent,
+        "temperature": temp,
+        "n_beads": int(meta["n_solute_beads"]),
+        "n_states": n_states,
+        "dg_dec_ti": ti["dg_kj"],
+        "err_dec_ti": ti["err_kj"],
+        "dg_dec_bar": bar["dg_kj"],
+        "err_dec_bar": bar["err_kj"],
+        "dg_dec_mbar": mbar["dg_kj"],
+        "err_dec_mbar": mbar["err_kj"],
+        "dg_dec_gmx_bar": gmx_bar_dg,
+        "err_dec_gmx_bar": gmx_bar_err,
+        "mbar_backend": mbar["backend"],
+        "ti_detail": ti,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Analyze Martini 3 TI/BAR/MBAR logP results and plot.")
+    parser.add_argument("--config", type=str, default=None)
+    parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
+    parser.add_argument("--mols", nargs="+", default=None)
+    parser.add_argument("--gmx-bar", action="store_true", help="Also cross-check with native `gmx bar`")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    rows = load_test_set(cfg.test_set_csv, subset=args.subset, mol_ids=args.mols)
+
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    plots_dir = cfg.results_dir / "plots"
+
+    leg_rows: list[dict[str, Any]] = []
+    summary_rows: list[dict[str, Any]] = []
+
+    for row in rows:
+        mol_id = row["mol_id"]
+        w_res = analyze_leg(mol_id, "water", cfg, use_gmx_bar=args.gmx_bar)
+        o_res = analyze_leg(mol_id, "octanol", cfg, use_gmx_bar=args.gmx_bar)
+
+        for res in (w_res, o_res):
+            if res is not None:
+                leg_rows.append({k: v for k, v in res.items() if k != "ti_detail"})
+
+        if w_res is None or o_res is None:
+            continue
+
+        temp = w_res["temperature"]
+        rt_ln10 = GAS_CONSTANT_KJ * temp * math.log(10.0)
+        exp_logp = float(row["exp_logp"])
+
+        # dG_W->O = dG_solv(O) - dG_solv(W) = dG_dec(W) - dG_dec(O)
+        # logP    = -dG_W->O / (R T ln 10) = (dG_dec(O) - dG_dec(W)) / (R T ln 10)
+        entry: dict[str, Any] = {
+            "mol_id": mol_id,
+            "subset": row.get("subset", ""),
+            "input_type": row.get("input_type", ""),
+            "smiles": row.get("smiles", ""),
+            "name": row.get("name", ""),
+            "heavy_atoms": int(row["heavy_atoms"]),
+            "n_beads": w_res["n_beads"],
+            "size_bin": row.get("size_bin", ""),
+            "exp_logp": exp_logp,
+            "dg_solv_water_mbar": -w_res["dg_dec_mbar"],
+            "dg_solv_water_err": w_res["err_dec_mbar"],
+            "dg_solv_octanol_mbar": -o_res["dg_dec_mbar"],
+            "dg_solv_octanol_err": o_res["err_dec_mbar"],
+        }
+        for est in ("ti", "bar", "mbar"):
+            dg_wo = w_res[f"dg_dec_{est}"] - o_res[f"dg_dec_{est}"]
+            err_wo = math.hypot(w_res[f"err_dec_{est}"], o_res[f"err_dec_{est}"])
+            logp_calc = -dg_wo / rt_ln10
+            logp_err = err_wo / rt_ln10
+            entry[f"dg_wo_{est}"] = round(dg_wo, 4)
+            entry[f"dg_wo_{est}_err"] = round(err_wo, 4)
+            entry[f"logp_{est}"] = round(logp_calc, 4)
+            entry[f"logp_{est}_err"] = round(logp_err, 4)
+
+        entry["err_mbar_minus_exp"] = round(entry["logp_mbar"] - exp_logp, 4)
+        summary_rows.append(entry)
+
+        plot_dhdl_profile(
+            mol_id,
+            w_res["ti_detail"],
+            o_res["ti_detail"],
+            plots_dir / "dhdl_profiles" / f"{mol_id}_dhdl.png",
+        )
+        logger.info(
+            "[%s] exp=%.2f | MBAR=%.2f±%.2f | BAR=%.2f±%.2f | TI=%.2f±%.2f | dG_W->O=%.2f kJ/mol",
+            mol_id,
+            exp_logp,
+            entry["logp_mbar"], entry["logp_mbar_err"],
+            entry["logp_bar"], entry["logp_bar_err"],
+            entry["logp_ti"], entry["logp_ti_err"],
+            entry["dg_wo_mbar"],
+        )
+
+    if leg_rows:
+        leg_csv = cfg.results_dir / "fe_legs.csv"
+        with open(leg_csv, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(leg_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(leg_rows)
+        logger.info("Wrote leg results -> %s", leg_csv)
+
+    if summary_rows:
+        sum_csv = cfg.results_dir / "fe_summary.csv"
+        with open(sum_csv, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(summary_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(summary_rows)
+        logger.info("Wrote summary results -> %s", sum_csv)
+
+        plot_summary_figures(summary_rows, plots_dir)
+        logger.info("Wrote plots -> %s", plots_dir)
+    else:
+        logger.warning("No completed water+octanol pairs found to summarize yet.")
+
+
+if __name__ == "__main__":
+    main()
