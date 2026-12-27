@@ -19,7 +19,7 @@ and writes:
 
 Usage:
     mamba activate smartini
-    python metrics/plot_metrics.py [--estimator mbar|bar|ti] [--label-outliers 5] [--per-molecule]
+    python metrics/plot_metrics.py [-w WORK_DIR] [--estimator mbar|bar|ti] [--label-outliers 5] [--per-molecule]
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import load_config
+from metrics.fe_config import apply_work_dir_override, load_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.plot")
@@ -348,6 +348,7 @@ def main() -> None:
         description="Plot SMartini metrics overview: Panel A (SASA), Panel B (Octanol-Water ΔG), Panel C (Wasserstein)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
+    parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
     parser.add_argument("--sasa-csv", type=str, default=None, help="Override sasa_summary.csv path")
     parser.add_argument("--fe-csv", type=str, default=None, help="Override fe_summary.csv path")
     parser.add_argument("--wass-terms-csv", type=str, default=None, help="Override wasserstein_terms.csv path")
@@ -359,7 +360,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
+    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
     sasa_csv = Path(args.sasa_csv) if args.sasa_csv else (cfg.results_dir / "sasa_summary.csv")
     fe_csv = Path(args.fe_csv) if args.fe_csv else (cfg.results_dir / "fe_summary.csv")
     wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else (cfg.results_dir / "wasserstein_terms.csv")

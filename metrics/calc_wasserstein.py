@@ -22,7 +22,7 @@ Outputs:
 
 Usage:
     mamba activate smartini
-    python metrics/calc_wasserstein.py [--mols SMI006 ...] [--merge]
+    python metrics/calc_wasserstein.py [-w WORK_DIR] [--mols SMI006 ...] [--merge]
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from smartini.lpmath import (
     wrap_to_180,
 )
 
-from metrics.fe_config import FEConfig, load_config, load_test_set
+from metrics.fe_config import FEConfig, apply_work_dir_override, load_config, load_test_set
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.wasserstein")
@@ -425,13 +425,14 @@ def compute_and_cache_for_molecule(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compute AA vs. CG internal-coordinate Wasserstein distances.")
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
+    parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--step", type=int, default=1, help="CG trajectory frame stride (default: 1)")
     parser.add_argument("--merge", action="store_true", help="Only merge existing per-molecule wasserstein.json files")
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
+    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
 
     if args.merge:
         summary_rows, _, sum_csv, terms_csv, report_path, report_md = merge_cached_wasserstein(
