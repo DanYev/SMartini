@@ -3,11 +3,14 @@
 # =============================================================================
 
 # Input manifest (relative to repo root or absolute path)
-# set_csv: datasets/test_set/test_set.csv
-set_csv: datasets/mad/mad.csv
-
 # Working directory for CG topologies, FE runs, and analysis outputs (per benchmark set)
-# work_dir: metrics/work
+# set_csv: datasets/test_set_1/test_set_1.csv
+# work_dir: metrics/test_set_1
+
+# set_csv: datasets/test_set/test_set.csv
+# work_dir: metrics/test_set
+
+set_csv: datasets/mad/mad.csv
 work_dir: metrics/mad
 
 # Shared equilibrated solvent boxes (reused across all benchmark sets)
