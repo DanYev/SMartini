@@ -99,7 +99,7 @@ def draw_panel_a_sasa(
     if len(aa) >= 2 and np.std(aa) > 0 and np.std(cg) > 0:
         r_val = float(np.asarray(stats.pearsonr(aa, cg)[0]))
         r2 = r_val ** 2
-        lbl = f"SMartini (R²={r2:.2f}, MAE={mae:.2f} nm²)"
+        lbl = f"SMartini (n={len(aa)}, R²={r2:.2f}, MAE={mae:.2f} nm²)"
     else:
         lbl = f"SMartini (n={len(aa)}, MAE={mae:.2f} nm²)"
 
@@ -183,7 +183,7 @@ def draw_panel_b_fe(
     if len(exp_dg) >= 2 and np.std(exp_dg) > 0 and np.std(calc_dg) > 0:
         r_val = float(np.asarray(stats.pearsonr(exp_dg, calc_dg)[0]))
         r2 = r_val ** 2
-        lbl = f"Octanol-Water (R²={r2:.2f}, MAE={mae:.2f})"
+        lbl = f"Octanol-Water (n={len(exp_dg)}, R²={r2:.2f}, MAE={mae:.2f})"
     else:
         lbl = f"Octanol-Water (n={len(exp_dg)}, MAE={mae:.2f})"
 
@@ -218,6 +218,7 @@ def draw_panel_c_wasserstein(
 ) -> None:
     """Violin + IQR/median + strip plot of bonded Wasserstein distances (Bonds/Angles/Dihedrals)."""
     groups: dict[str, list[float]] = {"Bonds": [], "Angles": [], "Dihedrals": []}
+    mol_ids_seen: set[str] = set()
 
     if not per_molecule and wass_term_rows:
         for r in wass_term_rows:
@@ -228,12 +229,18 @@ def draw_panel_c_wasserstein(
             val = float(val_str)
             if math.isnan(val):
                 continue
-            if tt in ("bond", "constraint"):
+            if tt == "bond":
                 groups["Bonds"].append(val)
+                if r.get("mol_id"):
+                    mol_ids_seen.add(r["mol_id"])
             elif tt == "angle":
                 groups["Angles"].append(val)
+                if r.get("mol_id"):
+                    mol_ids_seen.add(r["mol_id"])
             elif tt == "dihedral":
                 groups["Dihedrals"].append(val)
+                if r.get("mol_id"):
+                    mol_ids_seen.add(r["mol_id"])
     elif wass_sum_rows:
         col_map = [
             ("Bonds", "bond_wass_mean"),
@@ -247,6 +254,8 @@ def draw_panel_c_wasserstein(
                     val = float(val_str)
                     if not math.isnan(val):
                         groups[label].append(val)
+                        if r.get("mol_id"):
+                            mol_ids_seen.add(r["mol_id"])
 
     non_empty = [(k, np.asarray(v, dtype=float)) for k, v in groups.items() if len(v) > 0]
     if not non_empty:
@@ -260,11 +269,16 @@ def draw_panel_c_wasserstein(
         return
 
     positions = list(range(1, len(non_empty) + 1))
-    data_list = [arr for _, arr in non_empty]
+    # Set y-ceiling from 98th percentile so a few extreme tails don't squish the violins
+    p98_max = max(float(np.percentile(arr, 98)) for _, arr in non_empty)
+    y_hi = min(1.0, max(0.20, math.ceil((p98_max * 1.40) * 20.0) / 20.0))
+
+    # Clip KDE support to [0, y_hi] for clean violin rendering (stats use full unclipped arrays)
+    data_for_violin = [np.clip(arr, 0.0, y_hi) for _, arr in non_empty]
     labels = [f"{k}\n(n={len(arr)})" for k, arr in non_empty]
 
     parts = ax.violinplot(
-        data_list,
+        data_for_violin,
         positions=positions,
         widths=0.68,
         showmeans=False,
@@ -279,11 +293,10 @@ def draw_panel_c_wasserstein(
         body.set_alpha(0.55)
 
     rng = np.random.default_rng(42)
-    y_top_vals: list[float] = []
-    for idx, (pos, (_, arr)) in enumerate(zip(positions, non_empty)):
-        # Subtle jittered points (subsample lightly if huge so plot stays crisp)
-        pts = arr if len(arr) <= 250 else rng.choice(arr, size=250, replace=False)
-        jitter = rng.uniform(-0.11, 0.11, size=len(pts))
+    for pos, (_, arr) in zip(positions, non_empty):
+        vis = arr[arr <= y_hi]
+        pts = vis if len(vis) <= 250 else rng.choice(vis, size=250, replace=False)
+        jitter = rng.uniform(-0.12, 0.12, size=len(pts))
         ax.scatter(
             pos + jitter, pts,
             s=8, color=DARK_PURPLE, alpha=0.22, edgecolors="none", zorder=2,
@@ -291,25 +304,28 @@ def draw_panel_c_wasserstein(
 
         q1, med, q3 = np.percentile(arr, [25, 50, 75])
         lo_w = float(np.percentile(arr, 5))
-        hi_w = float(np.percentile(arr, 95))
-        y_top_vals.append(float(arr.max()))
+        hi_w = min(y_hi * 0.96, float(np.percentile(arr, 95)))
 
         # 5-95% whisker + 25-75% IQR bar + white median dot
-        ax.plot([pos, pos], [lo_w, hi_w], color="#2d2250", linewidth=1.1, zorder=3)
-        ax.plot([pos, pos], [q1, q3], color="#2d2250", linewidth=4.2, solid_capstyle="round", zorder=4)
-        ax.scatter([pos], [med], s=26, color="white", edgecolors="#2d2250", linewidths=1.1, zorder=5)
+        ax.plot([pos, pos], [lo_w, hi_w], color="#2d2250", linewidth=1.2, zorder=3)
+        ax.plot([pos, pos], [q1, q3], color="#2d2250", linewidth=4.5, solid_capstyle="round", zorder=4)
+        ax.scatter([pos], [med], s=28, color="white", edgecolors="#2d2250", linewidths=1.2, zorder=5)
 
-    y_max_raw = max(y_top_vals)
-    y_hi = min(1.0, max(0.15, math.ceil((y_max_raw * 1.18) * 20.0) / 20.0))
-    ax.set_ylim(-0.015 * y_hi, y_hi)
+    ax.set_ylim(-0.02 * y_hi, y_hi)
     ax.set_xlim(0.42, len(non_empty) + 0.58)
 
-    # Annotate median cleanly above each distribution
+    # Clean median annotation + molecule count near top of panel
+    n_mols = len(mol_ids_seen) if mol_ids_seen else len(wass_sum_rows)
+    ax.text(
+        0.03, 0.96, f"SMartini (n={n_mols} molecules)",
+        transform=ax.transAxes, ha="left", va="top",
+        fontsize=8.0, color="black",
+    )
     for pos, (_, arr) in zip(positions, non_empty):
         med = float(np.median(arr))
-        top = min(float(arr.max()), y_hi * 0.90)
-        y_txt = min(y_hi * 0.93, top + 0.04 * y_hi)
-        ax.text(pos, y_txt, f"med={med:.3f}", ha="center", va="bottom", fontsize=7.8, color=DARK_PURPLE, fontweight="bold")
+        n_above = int(np.sum(arr > y_hi))
+        txt = f"med={med:.3f}" + (f"\n({n_above} > {y_hi:.2f})" if n_above > 0 else "")
+        ax.text(pos, y_hi * 0.87, txt, ha="center", va="top", fontsize=7.6, color=DARK_PURPLE, fontweight="bold")
 
     ax.set_xticks(positions)
     ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold")
