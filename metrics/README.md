@@ -42,10 +42,10 @@ Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`.
 
 ### 3. Run water vs. octanol free energy calculations in CPU batches (max-throughput defaults)
 ```bash
-# Preview FE batches of n=20 molecules (7 lambdas, 500 ps prod, 10 fs dt, 3.0 nm box -> ~1.5 min/mol, ~0.7 kJ/mol MAE)
+# Preview FE batches of n=5 molecules (7 lambdas, 500 ps prod, 10 fs dt, 3.0 nm box -> ~1.5 min/mol, ~0.7 kJ/mol MAE)
 python metrics/submit_fe_batches.py --dry-run --require-fitted --skip-completed
 
-# Submit all fitted compounds (default: n=20, 2 CPUs, 2G RAM, 04:00:00 on htc)
+# Submit all fitted compounds (default: n=5, 2 CPUs, 2G RAM, 04:00:00 on htc)
 python metrics/submit_fe_batches.py --require-fitted --skip-completed
 
 # Single-molecule local run
