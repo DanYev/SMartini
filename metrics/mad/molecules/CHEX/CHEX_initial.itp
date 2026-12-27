@@ -1,0 +1,46 @@
+; GENERATED WITH smartini for CHEX
+; Developed by: DY
+; SMILES code : [H]C1([H])C([H])([H])C([H])([H])C([H])([H])C([H])([H])C1([H])[H]
+; Mapping: [[0, 5, 6, 7, 16, 17], [1, 2, 8, 9, 10, 11], [3, 4, 12, 13, 14, 15]]
+; Ringbeads: [[0, 1, 2]]
+
+[moleculetype]
+; molname       nrexcl
+  CHEX          2
+
+
+[atoms]
+;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
+1   TC3   1   CHEX   C01    1    0.0  36.0   ; C1, C6         ; CC             ;          
+2   TC3   1   CHEX   C02    2    0.0  36.0   ; C2, C3         ; CC             ;          
+3   TC3   1   CHEX   C03    3    0.0  36.0   ; C4, C5         ; CC             ;          
+
+
+[bonds]
+;  i  j     funct   length   force.c.
+
+
+[constraints]
+;  i   j     funct   length
+   1  2        1      0.274
+   1  3        1      0.274
+   2  3        1      0.274
+
+
+
+
+
+[exclusions]
+  1 2
+  1 3
+  2 3
+
+#ifndef POSRES_FC
+#define POSRES_FC 1000.0
+#endif
+[ position_restraints ]
+#ifdef POSRES
+    1 1 POSRES_FC POSRES_FC POSRES_FC
+    2 1 POSRES_FC POSRES_FC POSRES_FC
+    3 1 POSRES_FC POSRES_FC POSRES_FC
+#endif

@@ -1,0 +1,10 @@
+REMARK   Generated from smartini
+REMARK   Molecule: THP
+ATOM      1 C01  THP A   1       0.653  -0.379   1.488  1.00  0.00            
+ATOM      2 C02  THP A   1       0.589   0.248  -1.151  1.00  0.00            
+ATOM      3 P03  THP A   1       0.015   1.956   1.031  1.00  0.00            
+TER
+CONECT    1    2    3
+CONECT    2    1    3
+CONECT    3    1    2
+END

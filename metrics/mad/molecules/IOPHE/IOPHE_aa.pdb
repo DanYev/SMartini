@@ -1,0 +1,22 @@
+COMPND    IOPHE
+HETATM    1  O1  UNL     1      -0.185  -1.554   0.203  1.00  0.00           O  
+HETATM    2  C1  UNL     1       0.184  -0.227  -0.014  1.00  0.00           C  
+HETATM    3  C2  UNL     1      -0.332   0.482  -1.109  1.00  0.00           C  
+HETATM    4  C3  UNL     1       0.041   1.812  -1.324  1.00  0.00           C  
+HETATM    5  C4  UNL     1       0.930   2.439  -0.447  1.00  0.00           C  
+HETATM    6  C5  UNL     1       1.447   1.738   0.646  1.00  0.00           C  
+HETATM    7  C6  UNL     1       1.077   0.405   0.865  1.00  0.00           C  
+HETATM    8  I1  UNL     1       1.877  -0.628   2.527  1.00  0.00           I  
+HETATM    9  H1  UNL     1      -0.828  -2.033  -0.417  1.00  0.00           H  
+HETATM   10  H2  UNL     1      -1.021   0.003  -1.793  1.00  0.00           H  
+HETATM   11  H3  UNL     1      -0.359   2.356  -2.170  1.00  0.00           H  
+HETATM   12  H4  UNL     1       1.218   3.469  -0.614  1.00  0.00           H  
+HETATM   13  H5  UNL     1       2.135   2.229   1.321  1.00  0.00           H  
+CONECT    1    2    9
+CONECT    2    3    3    7
+CONECT    3    4   10
+CONECT    4    5    5   11
+CONECT    5    6   12
+CONECT    6    7    7   13
+CONECT    7    8
+END

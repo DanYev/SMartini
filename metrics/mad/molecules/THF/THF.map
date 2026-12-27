@@ -1,0 +1,22 @@
+[ molecule ]
+THF
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 P02
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C4     C01
+     3      C2     P02
+     4      C3     P02
+     5      O1     P02
+

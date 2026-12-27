@@ -1,0 +1,23 @@
+[ molecule ]
+CYPO
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  P01 C02 C03
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      O1     P01
+     2      C1     P01
+     3      C2     C02
+     4      C3     C02
+     5      C4     C03
+     6      C5     C03
+

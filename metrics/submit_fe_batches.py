@@ -100,6 +100,7 @@ def run_batch_worker(
     mod_cg = _load_step_module("1_cg_molecules.py", "fe_step1_cg") if "cg" in stages else None
     mod_setup = _load_step_module("2_setup_fe.py", "fe_step2_setup") if "setup" in stages else None
     mod_run = _load_step_module("3_run_fe.py", "fe_step3_run") if "run" in stages else None
+    mod_analyze = _load_step_module("4_analyze_fe.py", "fe_step4_analyze") if "run" in stages else None
 
     succeeded: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -145,12 +146,28 @@ def run_batch_worker(
             clear_failure(cfg, mol_id, step_prefix="fe_")
             succeeded.append(mol_id)
             logger.info("[%s] Batch stages completed successfully.", mol_id)
+
+            if mod_analyze is not None and "water" in solvents and "octanol" in solvents:
+                try:
+                    mod_analyze.analyze_and_cache_molecule(
+                        row, cfg, use_gmx_bar=False, plots_dir=None, force=force,
+                    )
+                except Exception as a_exc:
+                    logger.warning("[%s] Post-run FE analysis failed (non-fatal): %s", mol_id, a_exc)
         except (Exception, SystemExit) as exc:
             err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
             logger.error("[%s] Failed at %s: %s", mol_id, current_step, err_msg)
             logger.debug(traceback.format_exc())
             record_failure(cfg, mol_id, current_step, err_msg)
             failed.append((mol_id, err_msg))
+
+    if mod_analyze is not None and succeeded:
+        try:
+            merged, _ = mod_analyze.merge_cached_fe(cfg, make_plots=False)
+            if merged:
+                logger.info("Refreshed merged FE summary (%d molecules).", len(merged))
+        except Exception as m_exc:
+            logger.warning("Failed to refresh merged FE summary (non-fatal): %s", m_exc)
 
     logger.info(
         "Batch finished: %d/%d succeeded (%s); %d failed (%s)",

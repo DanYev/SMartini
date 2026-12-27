@@ -1,0 +1,32 @@
+[ molecule ]
+NBAP
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 N02 N03 C04 C05 P06
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     N01
+     2      C2     N01
+     3      C3     N01
+     4      C4     N01
+     5      O1     N01
+     6      C5     N02
+     7      O2     N02
+     8      N1     N03
+     9      C6     N03
+    10      C7     C04
+    11      C8     C04
+    12      C9     C05
+    13     C10     C05
+    14     C11     P06
+    15      O3     P06
+

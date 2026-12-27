@@ -35,6 +35,7 @@ import csv
 import json
 import logging
 import math
+import os
 import re
 import shutil
 import subprocess as sp
@@ -807,12 +808,226 @@ def analyze_leg(
     }
 
 
+FE_CACHE_NAME = "fe_result.json"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _fe_legs_mtime(mol_id: str, cfg: FEConfig) -> float | None:
+    """Return max mtime across all completed water+octanol prod_dhdl.xvg files, or None if incomplete."""
+    mtimes: list[float] = []
+    for solvent in ("water", "octanol"):
+        leg_dir = cfg.molecules_dir / mol_id / "fe" / solvent
+        meta_path = leg_dir / "fe_leg_meta.json"
+        if not meta_path.exists():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            n_states = int(meta["n_states"])
+        except Exception:
+            return None
+        if n_states <= 0:
+            return None
+        for idx in range(n_states):
+            lam_dir = leg_dir / f"lambda_{idx:02d}"
+            xvg = lam_dir / "prod_dhdl.xvg"
+            gro = lam_dir / "prod.gro"
+            if not (xvg.exists() and gro.exists()):
+                return None
+            mtimes.append(xvg.stat().st_mtime)
+    return max(mtimes) if mtimes else None
+
+
+def analyze_and_cache_molecule(
+    row: dict[str, Any],
+    cfg: FEConfig,
+    use_gmx_bar: bool = False,
+    plots_dir: Path | None = None,
+    force: bool = False,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Analyze water+octanol legs for one molecule with atomic ``fe_result.json`` caching."""
+    mol_id = row["mol_id"]
+    mol_dir = cfg.molecules_dir / mol_id
+    cache_path = mol_dir / FE_CACHE_NAME
+
+    src_mtime = _fe_legs_mtime(mol_id, cfg)
+    if not force and src_mtime is not None and cache_path.exists():
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            cached_mtime = float(cached.get("source_mtime", -1.0))
+            has_gmx = all(leg.get("dg_dec_gmx_bar") is not None for leg in cached.get("legs", []))
+            if abs(cached_mtime - src_mtime) < 1e-3 and (not use_gmx_bar or has_gmx):
+                return cached.get("summary"), list(cached.get("legs", []))
+        except Exception:
+            pass
+
+    w_res = analyze_leg(mol_id, "water", cfg, use_gmx_bar=use_gmx_bar)
+    o_res = analyze_leg(mol_id, "octanol", cfg, use_gmx_bar=use_gmx_bar)
+
+    legs: list[dict[str, Any]] = []
+    for res in (w_res, o_res):
+        if res is not None:
+            legs.append({k: v for k, v in res.items() if k != "ti_detail"})
+
+    if w_res is None or o_res is None:
+        return None, legs
+
+    temp = w_res["temperature"]
+    rt_ln10 = GAS_CONSTANT_KJ * temp * math.log(10.0)
+    exp_logp = float(row["exp_logp"])
+    exp_dg_ow = exp_logp * rt_ln10
+
+    # dG_W->O = dG_solv(O) - dG_solv(W) = dG_dec(W) - dG_dec(O)
+    # dG_O->W = dG_solv(W) - dG_solv(O) = dG_dec(O) - dG_dec(W) = +RT ln(10) * logP_OW (Fig. 3B sign)
+    entry: dict[str, Any] = {
+        "mol_id": mol_id,
+        "subset": row.get("subset", ""),
+        "input_type": row.get("input_type", ""),
+        "smiles": row.get("smiles", ""),
+        "name": row.get("name", ""),
+        "heavy_atoms": int(row["heavy_atoms"]),
+        "n_beads": w_res["n_beads"],
+        "size_bin": row.get("size_bin", ""),
+        "exp_logp": exp_logp,
+        "exp_dg_ow": round(exp_dg_ow, 4),
+        "dg_solv_water_mbar": -w_res["dg_dec_mbar"],
+        "dg_solv_water_err": w_res["err_dec_mbar"],
+        "dg_solv_octanol_mbar": -o_res["dg_dec_mbar"],
+        "dg_solv_octanol_err": o_res["err_dec_mbar"],
+    }
+    for est in ("ti", "bar", "mbar"):
+        dg_wo = w_res[f"dg_dec_{est}"] - o_res[f"dg_dec_{est}"]
+        dg_ow = -dg_wo
+        err_wo = math.hypot(w_res[f"err_dec_{est}"], o_res[f"err_dec_{est}"])
+        logp_calc = dg_ow / rt_ln10
+        logp_err = err_wo / rt_ln10
+        entry[f"dg_ow_{est}"] = round(dg_ow, 4)
+        entry[f"dg_ow_{est}_err"] = round(err_wo, 4)
+        entry[f"dg_wo_{est}"] = round(dg_wo, 4)
+        entry[f"dg_wo_{est}_err"] = round(err_wo, 4)
+        entry[f"logp_{est}"] = round(logp_calc, 4)
+        entry[f"logp_{est}_err"] = round(logp_err, 4)
+
+    entry["err_dg_ow_mbar"] = round(entry["dg_ow_mbar"] - exp_dg_ow, 4)
+    entry["err_mbar_minus_exp"] = round(entry["logp_mbar"] - exp_logp, 4)
+
+    if plots_dir is not None:
+        plot_dhdl_profile(
+            mol_id,
+            w_res["ti_detail"],
+            o_res["ti_detail"],
+            plots_dir / "dhdl_profiles" / f"{mol_id}_dhdl.png",
+        )
+
+    cache_payload = {
+        "mol_id": mol_id,
+        "source_mtime": src_mtime if src_mtime is not None else 0.0,
+        "summary": entry,
+        "legs": legs,
+    }
+    _atomic_write_text(cache_path, json.dumps(cache_payload, indent=2) + "\n")
+
+    logger.info(
+        "[%s] exp=%.2f | MBAR=%.2f±%.2f | BAR=%.2f±%.2f | TI=%.2f±%.2f | dG_W->O=%.2f kJ/mol",
+        mol_id,
+        exp_logp,
+        entry["logp_mbar"], entry["logp_mbar_err"],
+        entry["logp_bar"], entry["logp_bar_err"],
+        entry["logp_ti"], entry["logp_ti_err"],
+        entry["dg_wo_mbar"],
+    )
+    return entry, legs
+
+
+def write_fe_outputs(
+    summary_rows: list[dict[str, Any]],
+    leg_rows: list[dict[str, Any]],
+    cfg: FEConfig,
+    make_plots: bool = True,
+    sort_by: str = "mol_id",
+) -> str:
+    cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    plots_dir = cfg.results_dir / "plots"
+
+    if leg_rows:
+        leg_csv = cfg.results_dir / "fe_legs.csv"
+        tmp_leg = leg_csv.with_name(f".{leg_csv.name}.{os.getpid()}.tmp")
+        with open(tmp_leg, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(leg_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(leg_rows)
+        os.replace(tmp_leg, leg_csv)
+        logger.info("Wrote leg results -> %s", leg_csv)
+
+    report_md = ""
+    if summary_rows:
+        sum_csv = cfg.results_dir / "fe_summary.csv"
+        tmp_sum = sum_csv.with_name(f".{sum_csv.name}.{os.getpid()}.tmp")
+        with open(tmp_sum, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(summary_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(summary_rows)
+        os.replace(tmp_sum, sum_csv)
+        logger.info("Wrote summary results (%d mols) -> %s", len(summary_rows), sum_csv)
+
+        if make_plots:
+            plot_summary_figures(summary_rows, plots_dir)
+            logger.info("Wrote plots -> %s", plots_dir)
+
+        report_md = build_report_markdown(summary_rows, sort_by=sort_by)
+        report_path = cfg.results_dir / "fe_report.md"
+        _atomic_write_text(report_path, report_md)
+        logger.info("Wrote comparison report -> %s", report_path)
+    return report_md
+
+
+def merge_cached_fe(
+    cfg: FEConfig,
+    subset: str | None = None,
+    mol_ids: list[str] | None = None,
+    make_plots: bool = False,
+    sort_by: str = "mol_id",
+) -> tuple[list[dict[str, Any]], str]:
+    """Merge existing per-molecule ``fe_result.json`` files atomically into summary CSV/report."""
+    manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
+    summary_rows: list[dict[str, Any]] = []
+    leg_rows: list[dict[str, Any]] = []
+    for m in manifest:
+        cache_path = cfg.molecules_dir / m["mol_id"] / FE_CACHE_NAME
+        if not cache_path.exists():
+            continue
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if cached.get("summary"):
+            summary_rows.append(cached["summary"])
+        for leg in cached.get("legs", []):
+            leg_rows.append(leg)
+
+    if not summary_rows and not leg_rows:
+        return [], ""
+
+    report_md = write_fe_outputs(
+        summary_rows, leg_rows, cfg, make_plots=make_plots, sort_by=sort_by,
+    )
+    return summary_rows, report_md
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Analyze Martini 3 TI/BAR/MBAR logP results and plot.")
     parser.add_argument("--config", type=str, default=None)
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None)
     parser.add_argument("--gmx-bar", action="store_true", help="Also cross-check with native `gmx bar`")
+    parser.add_argument("--force", action="store_true", help="Recompute from prod_dhdl.xvg ignoring fe_result.json cache")
+    parser.add_argument("--merge", action="store_true", help="Only merge existing per-molecule fe_result.json caches")
+    parser.add_argument("--no-plots", action="store_true", help="Skip generating PNG plots")
     parser.add_argument(
         "--sort", choices=["mol_id", "abs_error", "exp_logp", "size"], default="mol_id",
         help="Sort order for the per-molecule comparison table (default: mol_id)",
@@ -820,10 +1035,19 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols)
+    if args.merge:
+        summary_rows, report_md = merge_cached_fe(
+            cfg, subset=args.subset, mol_ids=args.mols, make_plots=not args.no_plots, sort_by=args.sort,
+        )
+        if not summary_rows:
+            logger.warning("No cached %s files found under %s.", FE_CACHE_NAME, cfg.molecules_dir)
+            return
+        print("\n" + report_md)
+        return
 
+    rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols)
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
-    plots_dir = cfg.results_dir / "plots"
+    plots_dir = None if args.no_plots else (cfg.results_dir / "plots")
 
     leg_rows: list[dict[str, Any]] = []
     summary_rows: list[dict[str, Any]] = []
@@ -831,99 +1055,22 @@ def main() -> None:
     for row in rows:
         mol_id = row["mol_id"]
         try:
-            w_res = analyze_leg(mol_id, "water", cfg, use_gmx_bar=args.gmx_bar)
-            o_res = analyze_leg(mol_id, "octanol", cfg, use_gmx_bar=args.gmx_bar)
+            entry, legs = analyze_and_cache_molecule(
+                row, cfg, use_gmx_bar=args.gmx_bar, plots_dir=plots_dir, force=args.force,
+            )
         except Exception as exc:
             logger.warning("[%s] Analysis skipped due to error: %s", mol_id, exc)
             continue
+        leg_rows.extend(legs)
+        if entry is not None:
+            summary_rows.append(entry)
 
-        for res in (w_res, o_res):
-            if res is not None:
-                leg_rows.append({k: v for k, v in res.items() if k != "ti_detail"})
-
-        if w_res is None or o_res is None:
-            continue
-
-        temp = w_res["temperature"]
-        rt_ln10 = GAS_CONSTANT_KJ * temp * math.log(10.0)
-        exp_logp = float(row["exp_logp"])
-        exp_dg_ow = exp_logp * rt_ln10
-
-        # dG_W->O = dG_solv(O) - dG_solv(W) = dG_dec(W) - dG_dec(O)
-        # dG_O->W = dG_solv(W) - dG_solv(O) = dG_dec(O) - dG_dec(W) = +RT ln(10) * logP_OW (Fig. 3B sign)
-        entry: dict[str, Any] = {
-            "mol_id": mol_id,
-            "subset": row.get("subset", ""),
-            "input_type": row.get("input_type", ""),
-            "smiles": row.get("smiles", ""),
-            "name": row.get("name", ""),
-            "heavy_atoms": int(row["heavy_atoms"]),
-            "n_beads": w_res["n_beads"],
-            "size_bin": row.get("size_bin", ""),
-            "exp_logp": exp_logp,
-            "exp_dg_ow": round(exp_dg_ow, 4),
-            "dg_solv_water_mbar": -w_res["dg_dec_mbar"],
-            "dg_solv_water_err": w_res["err_dec_mbar"],
-            "dg_solv_octanol_mbar": -o_res["dg_dec_mbar"],
-            "dg_solv_octanol_err": o_res["err_dec_mbar"],
-        }
-        for est in ("ti", "bar", "mbar"):
-            dg_wo = w_res[f"dg_dec_{est}"] - o_res[f"dg_dec_{est}"]
-            dg_ow = -dg_wo
-            err_wo = math.hypot(w_res[f"err_dec_{est}"], o_res[f"err_dec_{est}"])
-            logp_calc = dg_ow / rt_ln10
-            logp_err = err_wo / rt_ln10
-            entry[f"dg_ow_{est}"] = round(dg_ow, 4)
-            entry[f"dg_ow_{est}_err"] = round(err_wo, 4)
-            entry[f"dg_wo_{est}"] = round(dg_wo, 4)
-            entry[f"dg_wo_{est}_err"] = round(err_wo, 4)
-            entry[f"logp_{est}"] = round(logp_calc, 4)
-            entry[f"logp_{est}_err"] = round(logp_err, 4)
-
-        entry["err_dg_ow_mbar"] = round(entry["dg_ow_mbar"] - exp_dg_ow, 4)
-        entry["err_mbar_minus_exp"] = round(entry["logp_mbar"] - exp_logp, 4)
-        summary_rows.append(entry)
-
-        plot_dhdl_profile(
-            mol_id,
-            w_res["ti_detail"],
-            o_res["ti_detail"],
-            plots_dir / "dhdl_profiles" / f"{mol_id}_dhdl.png",
+    if summary_rows or leg_rows:
+        report_md = write_fe_outputs(
+            summary_rows, leg_rows, cfg, make_plots=not args.no_plots, sort_by=args.sort,
         )
-        logger.info(
-            "[%s] exp=%.2f | MBAR=%.2f±%.2f | BAR=%.2f±%.2f | TI=%.2f±%.2f | dG_W->O=%.2f kJ/mol",
-            mol_id,
-            exp_logp,
-            entry["logp_mbar"], entry["logp_mbar_err"],
-            entry["logp_bar"], entry["logp_bar_err"],
-            entry["logp_ti"], entry["logp_ti_err"],
-            entry["dg_wo_mbar"],
-        )
-
-    if leg_rows:
-        leg_csv = cfg.results_dir / "fe_legs.csv"
-        with open(leg_csv, "w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(leg_rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(leg_rows)
-        logger.info("Wrote leg results -> %s", leg_csv)
-
-    if summary_rows:
-        sum_csv = cfg.results_dir / "fe_summary.csv"
-        with open(sum_csv, "w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(summary_rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(summary_rows)
-        logger.info("Wrote summary results -> %s", sum_csv)
-
-        plot_summary_figures(summary_rows, plots_dir)
-        logger.info("Wrote plots -> %s", plots_dir)
-
-        report_md = build_report_markdown(summary_rows, sort_by=args.sort)
-        report_path = cfg.results_dir / "fe_report.md"
-        report_path.write_text(report_md, encoding="utf-8")
-        logger.info("Wrote comparison report -> %s", report_path)
-        print("\n" + report_md)
+        if report_md:
+            print("\n" + report_md)
     else:
         logger.warning("No completed water+octanol pairs found to summarize yet.")
 

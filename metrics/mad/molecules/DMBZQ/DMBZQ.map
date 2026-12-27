@@ -1,0 +1,27 @@
+[ molecule ]
+DMBZ
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 N02 C03 N04
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C2     C01
+     3      C3     N02
+     4      C4     N02
+     5      O1     N02
+     6      C5     C03
+     7      C6     C03
+     8      C7     N04
+     9      C8     N04
+    10      O2     N04
+

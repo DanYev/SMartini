@@ -1,0 +1,62 @@
+; GENERATED WITH smartini for PBEN
+; Developed by: DY
+; SMILES code : [H]c1c([H])c([H])c(C([H])([H])C([H])([H])C([H])([H])[H])c([H])c1[H]
+; Mapping: [[0, 1, 2, 9, 10, 11, 12, 13, 14, 15], [3, 8, 20], [4, 5, 16, 17], [6, 7, 18, 19]]
+; Ringbeads: [[1, 2, 3]]
+
+[moleculetype]
+; molname       nrexcl
+  PBEN          2
+
+
+[atoms]
+;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
+1   SC3   1   PBEN   C01    1    0.0  54.0   ; C1, C2, C3     ; CCC            ;          
+2   TC5   1   PBEN   C02    2    0.0  36.0   ; C4, C9         ; C=C            ;          
+3   TC5   1   PBEN   C03    3    0.0  36.0   ; C5, C6         ; C=C            ;          
+4   TC5   1   PBEN   C04    4    0.0  36.0   ; C7, C8         ; C=C            ;          
+
+
+[bonds]
+;  i  j     funct   length   force.c.
+
+
+[constraints]
+;  i   j     funct   length
+   1  2        1      0.327
+   2  3        1      0.302
+   2  4        1      0.258
+   3  4        1      0.291
+
+
+[angles]
+;  i  j  k    funct  angle  force.c.
+   1  2  3        1    90.3   250.0
+   1  2  4        1    146.9  250.0
+
+
+[dihedrals]
+;  i  j  k  l  funct  parameters...
+   1  2  3  4    9    18.9   10.000      1
+   1  2  4  3    9    216.5  10.000      1
+
+
+
+[exclusions]
+  1 2
+  1 3
+  1 4
+  2 3
+  2 4
+  3 4
+
+#ifndef POSRES_FC
+#define POSRES_FC 1000.0
+#endif
+[ position_restraints ]
+#ifdef POSRES
+    1 1 POSRES_FC POSRES_FC POSRES_FC
+    2 1 POSRES_FC POSRES_FC POSRES_FC
+    3 1 POSRES_FC POSRES_FC POSRES_FC
+    4 1 POSRES_FC POSRES_FC POSRES_FC
+#endif

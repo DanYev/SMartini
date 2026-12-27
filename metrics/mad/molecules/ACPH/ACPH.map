@@ -1,0 +1,26 @@
+[ molecule ]
+ACPH
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  N01 C02 C03 C04
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     N01
+     2      C2     N01
+     3      O1     N01
+     4      C3     C02
+     5      C4     C02
+     6      C5     C03
+     7      C6     C03
+     8      C7     C04
+     9      C8     C04
+

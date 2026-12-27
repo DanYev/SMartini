@@ -1,0 +1,24 @@
+COMPND    THP
+HETATM    1  C1  UNL     1       1.027  -0.603   0.781  1.00  0.00           C  
+HETATM    2  C2  UNL     1       0.585  -0.432  -0.674  1.00  0.00           C  
+HETATM    3  C3  UNL     1       0.470   1.059  -1.015  1.00  0.00           C  
+HETATM    4  O1  UNL     1      -0.435   1.710  -0.141  1.00  0.00           O  
+HETATM    5  C4  UNL     1       0.066   1.681   1.183  1.00  0.00           C  
+HETATM    6  C5  UNL     1       0.147   0.241   1.706  1.00  0.00           C  
+HETATM    7  H1  UNL     1       0.958  -1.673   1.071  1.00  0.00           H  
+HETATM    8  H2  UNL     1       2.087  -0.283   0.886  1.00  0.00           H  
+HETATM    9  H3  UNL     1       1.323  -0.916  -1.349  1.00  0.00           H  
+HETATM   10  H4  UNL     1      -0.402  -0.922  -0.823  1.00  0.00           H  
+HETATM   11  H5  UNL     1       0.086   1.155  -2.053  1.00  0.00           H  
+HETATM   12  H6  UNL     1       1.471   1.547  -0.993  1.00  0.00           H  
+HETATM   13  H7  UNL     1      -0.629   2.254   1.833  1.00  0.00           H  
+HETATM   14  H8  UNL     1       1.059   2.180   1.248  1.00  0.00           H  
+HETATM   15  H9  UNL     1       0.573   0.238   2.733  1.00  0.00           H  
+HETATM   16  H10 UNL     1      -0.875  -0.195   1.748  1.00  0.00           H  
+CONECT    1    2    6    7    8
+CONECT    2    3    9   10
+CONECT    3    4   11   12
+CONECT    4    5
+CONECT    5    6   13   14
+CONECT    6   15   16
+END

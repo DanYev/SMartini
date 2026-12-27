@@ -1,0 +1,46 @@
+; GENERATED WITH smartini for CYPOL
+; Developed by: DY
+; SMILES code : [H]OC1([H])C([H])([H])C([H])([H])C([H])([H])C1([H])[H]
+; Mapping: [[0, 1, 6, 7], [2, 3, 8, 9, 10, 11], [4, 5, 12, 13, 14, 15]]
+; Ringbeads: [[0, 1, 2]]
+
+[moleculetype]
+; molname       nrexcl
+  CYPOL         2
+
+
+[atoms]
+;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
+1   TP2d  1   CYPO   P01    1    0.0  36.0   ; O1, C1         ; CO             ;          
+2   TC3   1   CYPO   C02    2    0.0  36.0   ; C2, C3         ; CC             ;          
+3   TC3   1   CYPO   C03    3    0.0  36.0   ; C4, C5         ; CC             ;          
+
+
+[bonds]
+;  i  j     funct   length   force.c.
+
+
+[constraints]
+;  i   j     funct   length
+   1  2        1      0.274
+   1  3        1      0.289
+   2  3        1      0.261
+
+
+
+
+
+[exclusions]
+  1 2
+  1 3
+  2 3
+
+#ifndef POSRES_FC
+#define POSRES_FC 1000.0
+#endif
+[ position_restraints ]
+#ifdef POSRES
+    1 1 POSRES_FC POSRES_FC POSRES_FC
+    2 1 POSRES_FC POSRES_FC POSRES_FC
+    3 1 POSRES_FC POSRES_FC POSRES_FC
+#endif

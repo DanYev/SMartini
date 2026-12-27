@@ -1,0 +1,12 @@
+REMARK   Generated from smartini
+REMARK   Molecule: CUME
+ATOM      1 C01  CUM A   1      -1.041   0.868   0.141  1.00  0.00            
+ATOM      2 C02  CUM A   1       0.781  -0.774  -0.155  1.00  0.00            
+ATOM      3 C03  CUM A   1       3.075  -1.734  -0.850  1.00  0.00            
+ATOM      4 C04  CUM A   1       2.738   1.075  -1.524  1.00  0.00            
+TER
+CONECT    1    2
+CONECT    2    1    3    4
+CONECT    3    2    4
+CONECT    4    2    3
+END

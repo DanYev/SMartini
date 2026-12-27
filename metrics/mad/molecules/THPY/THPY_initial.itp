@@ -1,0 +1,63 @@
+; GENERATED WITH smartini for THPY
+; Developed by: DY
+; SMILES code : [H]c1nc([H])c2sc([H])c([H])c2c1[H]
+; Mapping: [[0, 8, 9], [1, 2, 10], [3, 4, 5, 11, 12], [6, 7, 13]]
+; Ringbeads: [[0, 1, 2, 3]]
+
+[moleculetype]
+; molname       nrexcl
+  THPY          2
+
+
+[atoms]
+;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
+1   TN6a  1   THPY   N01    1    0.0  36.0   ; C1, N1         ; CN             ;          
+2   TC5   1   THPY   C02    2    0.0  36.0   ; C2, C3         ; C=C            ;          
+3   SC6   1   THPY   C03    3    0.0  54.0   ; C4, C5, S1     ; C=CS           ;          
+4   TC5   1   THPY   C04    4    0.0  36.0   ; C6, C7         ; C=C            ;          
+
+
+[bonds]
+;  i  j     funct   length   force.c.
+
+
+[constraints]
+;  i   j     funct   length
+   1  2        1      0.222
+   1  4        1      0.269
+   2  3        1      0.295
+   2  4        1      0.305
+   3  4        1      0.352
+
+
+[angles]
+;  i  j  k    funct  angle  force.c.
+   1  2  3        1    130.7  250.0
+   1  4  3        1    97.8   250.0
+
+
+[dihedrals]
+;  i  j  k  l  funct  parameters...
+   1  2  4  3    9    0.0    10.000      1
+   1  4  2  3    9    360.0  10.000      1
+
+
+
+[exclusions]
+  1 2
+  1 3
+  1 4
+  2 3
+  2 4
+  3 4
+
+#ifndef POSRES_FC
+#define POSRES_FC 1000.0
+#endif
+[ position_restraints ]
+#ifdef POSRES
+    1 1 POSRES_FC POSRES_FC POSRES_FC
+    2 1 POSRES_FC POSRES_FC POSRES_FC
+    3 1 POSRES_FC POSRES_FC POSRES_FC
+    4 1 POSRES_FC POSRES_FC POSRES_FC
+#endif

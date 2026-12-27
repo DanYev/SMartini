@@ -1,0 +1,24 @@
+[ molecule ]
+TOLU
+
+[ from ]
+amber charmm
+
+[ to ]
+martini3001
+
+[ martini ]
+  C01 C02 C03
+
+[ mapping ]
+amber charmm
+
+[ atoms ]
+     1      C1     C01
+     2      C2     C01
+     3      C3     C02
+     4      C4     C02
+     5      C5     C03
+     6      C6     C03
+     7      C7     C03
+

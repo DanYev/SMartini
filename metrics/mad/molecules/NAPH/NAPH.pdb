@@ -1,0 +1,14 @@
+REMARK   Generated from smartini
+REMARK   Molecule: NAPH
+ATOM      1 C01  NAP A   1      -0.610  -1.671  -1.586  1.00  0.00            
+ATOM      2 C02  NAP A   1      -0.815   1.234  -1.655  1.00  0.00            
+ATOM      3 C03  NAP A   1       0.360  -0.101   0.137  1.00  0.00            
+ATOM      4 C04  NAP A   1       1.331   1.469   1.861  1.00  0.00            
+ATOM      5 C05  NAP A   1       1.536  -1.436   1.930  1.00  0.00            
+TER
+CONECT    1    2    3
+CONECT    2    1    3
+CONECT    3    1    2    4    5
+CONECT    4    3    5
+CONECT    5    3    4
+END
