@@ -11,14 +11,14 @@
 
 [atoms]
 ;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
-1   TP2d  1   PIT    P01    1    0.0  36.0   ; O1, C1         ; CO             ;          
+1   TN6d  1   PIT    N01    1    0.0  36.0   ; O1, C1         ; CO             ;          
 2   SP1d  1   PIT    P02    2    0.0  54.0   ; C2, C3, O2     ; C=CO           ;          
 3   SC5   1   PIT    C03    3    0.0  54.0   ; C4, C5, C14    ; CC=C           ;          
 4   TC4   1   PIT    C04    4    0.0  36.0   ; C6, C7         ; C=C            ;          
 5   TC5   1   PIT    C05    5    0.0  36.0   ; C8, C13        ; C=C            ;          
 6   TC5   1   PIT    C06    6    0.0  36.0   ; C9, C10        ; C=C            ;          
-7   TP2d  1   PIT    P07    7    0.0  36.0   ; C11, O3        ; CO             ;          
-8   TP2d  1   PIT    P08    8    0.0  36.0   ; C12, O4        ; CO             ;          
+7   TN6d  1   PIT    N07    7    0.0  36.0   ; C11, O3        ; CO             ;          
+8   TN6d  1   PIT    N08    8    0.0  36.0   ; C12, O4        ; CO             ;          
 
 
 [bonds]

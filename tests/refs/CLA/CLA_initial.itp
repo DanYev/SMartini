@@ -19,7 +19,7 @@
 6   SC3   1   CLA    C06    6    0.0  54.0   ; C6, C10, C11   ; CCC            ;          
 7   TC3   1   CLA    C07    7    0.0  36.0   ; C7, C9         ; CC             ;          
 8   TN5a  1   CLA    N08    8    0.0  36.0   ; C12, O1        ; C=O            ;          
-9   SP2a  1   CLA    P09    9    0.0  54.0   ; O2, C36, C37   ; CCO            ;          
+9   SN3a  1   CLA    N09    9    0.0  54.0   ; O2, C36, C37   ; CCO            ;          
 10  TN6d  1   CLA    N10    10   0.0  36.0   ; N2, C16        ; CN             ;          
 11  SC5   1   CLA    C11    11   0.0  54.0   ; C14, C15, C17  ; CC=C           ;          
 12  TC4   1   CLA    C12    12   0.0  36.0   ; C18, C19       ; C=C            ;          
@@ -30,7 +30,7 @@
 17  SC5   1   CLA    C17    17   0.0  54.0   ; C28, C29, C31  ; CC=C           ;          
 18  SN5a  1   CLA    N18    18   0.0  54.0   ; C32, O3, C33   ; CC=O           ;          
 19  TN5a  1   CLA    N19    19   0.0  36.0   ; C34, O4        ; C=O            ;          
-20  TP2a  1   CLA    P20    20   0.0  36.0   ; O5, C35        ; CO             ;          
+20  TN3a  1   CLA    N20    20   0.0  36.0   ; O5, C35        ; CO             ;          
 21  TC3   1   CLA    C21    21   0.0  36.0   ; C38, C39       ; CC             ;          
 22  SC3   1   CLA    C22    22   0.0  54.0   ; C40, C41, C42  ; CCC            ;          
 23  TC3   1   CLA    C23    23   0.0  36.0   ; C43, C44       ; CC             ;          

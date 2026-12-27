@@ -294,7 +294,7 @@ ccnc	1.0
 nc(N)o	1.0
 CC(N)C	2.2
 C=C(C)N	2.2
-N(C)C)	-1.4
+N(C)C	-1.4
 C(N(C)C)	0.2
 CC(N)=O	1.0
 CC(=N)O	1.0
@@ -348,7 +348,7 @@ CC=O	-1.0
 cC=N	-1.0
 CCC=O	2.2
 cC(O)O	2.2
-CC(C)O	9.9
+CC(C)O	-2.0
 CC(c)O	-2.0
 cC(C)O	-2.0
 C=O	-2.8

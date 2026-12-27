@@ -722,6 +722,9 @@ def get_bead_types(mapping, molecule, hbonda, hbondd, logp_file=None, forcepred=
         atom_name = f"{symbol}{element_counts[symbol]}"
         atomnames.append(atom_name)
 
+    ring_atoms = molecule.GetRingInfo().AtomRings()
+    ring_atoms_flat = {at for ring in ring_atoms for at in ring}
+
     for idx, bead in enumerate(mapping):
         smi_frag, wc_log_p, charge, converted_smi, real_smi = substruct2smi(bead, molecule)
         logger.info("Bead %d/%d: atoms=%s, SMILES=%s, charge=%s", idx + 1, len(mapping), bead, smi_frag, charge)
@@ -730,18 +733,28 @@ def get_bead_types(mapping, molecule, hbonda, hbondd, logp_file=None, forcepred=
             "Skipping to the next one."))
             raise ValueError
 
+        hbond_a_flag = sum(1 for at in hbonda if at in bead)
+        hbond_d_flag = sum(1 for at in hbondd if at in bead)
+        in_ring = any(at in ring_atoms_flat for at in bead)
+        all_in_ring = bool(bead) and all(at in ring_atoms_flat for at in bead)
+
         if charge == 0:
-            alogps, logp_origin = smi2alogps(forcepred, smi_frag, wc_log_p, idx + 1, converted_smi, real_smi, logp_file)
+            alogps, logp_origin = smi2alogps(
+                forcepred,
+                smi_frag,
+                wc_log_p,
+                idx + 1,
+                converted_smi,
+                real_smi,
+                logp_file,
+                hbond_a=hbond_a_flag,
+                hbond_d=hbond_d_flag,
+                in_ring=in_ring,
+                all_in_ring=all_in_ring,
+            )
         else:
             alogps = 0.0
             logp_origin = "; Charged fragment"
-
-        hbond_a_flag = sum(1 for at in hbonda if at in bead)
-        hbond_d_flag = sum(1 for at in hbondd if at in bead)
-
-        ring_atoms = molecule.GetRingInfo().AtomRings()
-        ring_atoms_flat = [at for ring in ring_atoms for at in ring]
-        in_ring = any(at in ring_atoms_flat for at in bead)
 
         bead_type = determine_bead_type(alogps, charge, hbond_a_flag, hbond_d_flag, in_ring, smi_frag)
 
@@ -1039,7 +1052,75 @@ def get_mass(smi): # AutoM3
     return smi_mass
 
 
-def smi2alogps(forcepred, smi, wc_log_p, bead, converted_smi, real_smi, logp_file=None, trial=False): 
+def _resolve_context_delta_f(
+    lookup_key: str,
+    hbond_a: Optional[int],
+    hbond_d: Optional[int],
+    in_ring: bool,
+    all_in_ring: bool,
+) -> Optional[float]:
+    """Disambiguate H-capped fragment SMILES whose logP table keys collide.
+
+    ``substruct2smi()`` caps cleaved heavy-atom bonds with ``-H``, collapsing
+    distinct functional groups onto identical SMILES strings that also appear
+    multiple times in ``logP_smi_extended.dat`` (where a plain dict load
+    silently overwrites earlier classes with the last row):
+
+    - Ethers / esters / acetals (``hbond_a > 0, hbond_d == 0``) vs. alcohols
+      (``hbond_d > 0``) for ``CO``/``OC``/``cO`` and ``CCO``/``OCC``/``COC``,
+      with separate acyclic vs. all-in-ring cyclic ether values already
+      tabulated in ``logP_smi_extended.dat``.
+    - Isopropyl alcohol vs. isopropyl ether for ``CC(C)O``/``CC(O)C``.
+    - Carboxylic acids (``hbond_d > 0``) vs. esters/lactones (``hbond_d == 0``)
+      for ``O=CO``/``OC=O``/``C(=O)O``.
+    - Phenolic ``-OH`` (``cO``, ``hbond_d > 0``), whose table entry ``-6.1`` is
+      the unsuffixed ``TN6`` value and otherwise snaps to ``TP2d`` (``-6.8``)
+      when searched against donor-suffixed beads instead of ``TN6d`` (``-4.1``).
+    """
+    if hbond_a is None or hbond_d is None:
+        return None
+
+    # 1. Acceptor-only ether / ester / acetal oxygen fragments
+    if hbond_a > 0 and hbond_d == 0:
+        if lookup_key in ("CO", "OC", "cO"):
+            return -3.1 if all_in_ring else -1.4
+        if lookup_key in ("CCO", "OCC", "COC"):
+            return -1.8 if all_in_ring else 0.2
+        if lookup_key in ("CC(C)O", "CC(O)C"):
+            return 3.8
+
+    # 2. Secondary alcohol CC(C)O / CC(O)C
+    if lookup_key in ("CC(C)O", "CC(O)C") and hbond_d > 0:
+        return -2.0
+
+    # 3. Carboxylic acid vs. acyclic ester / cyclic lactone
+    if lookup_key in ("O=CO", "OC=O", "C(=O)O"):
+        if hbond_d > 0:
+            return -5.4
+        if hbond_a > 0:
+            return -1.2 if in_ring else 1.1
+
+    # 4. Phenolic -OH (cO): donor-suffixed TN6d counterpart of unsuffixed TN6 (-6.1)
+    if lookup_key == "cO" and hbond_d > 0:
+        return -4.1
+
+    return None
+
+
+def smi2alogps(
+    forcepred,
+    smi,
+    wc_log_p,
+    bead,
+    converted_smi,
+    real_smi,
+    logp_file=None,
+    trial=False,
+    hbond_a: Optional[int] = None,
+    hbond_d: Optional[int] = None,
+    in_ring: bool = False,
+    all_in_ring: bool = False,
+) -> tuple[float, str]: 
     """
     Returns water/octanol partitioning free energy according to ALOGPS
     AutoM3 : Returns water/octanol partitioning free energy defined empiricaly from customized database
@@ -1049,11 +1130,20 @@ def smi2alogps(forcepred, smi, wc_log_p, bead, converted_smi, real_smi, logp_fil
     ## AutoM3 ###
     if not logp_file:
         logp_file = os.path.join(os.path.dirname(__file__), 'logP_smi_extended.dat')
-    found_smi = False
     if bead != "MOL":
         logP_data = {}
-        if converted_smi:
-            smi=real_smi
+        lookup_smi = real_smi if converted_smi else smi
+
+        # Resolve context-dependent collisions (ethers vs alcohols, acids vs esters, phenols)
+        ctx_delta_f = _resolve_context_delta_f(
+            lookup_smi,
+            hbond_a=hbond_a,
+            hbond_d=hbond_d,
+            in_ring=in_ring,
+            all_in_ring=all_in_ring,
+        )
+        if ctx_delta_f is not None:
+            return (ctx_delta_f, "")
 
         # Check if logp_file is a valid file name
         if isinstance(logp_file, str) and logp_file:
@@ -1067,87 +1157,86 @@ def smi2alogps(forcepred, smi, wc_log_p, bead, converted_smi, real_smi, logp_fil
         else:
             logger.error(f"Invalid file name: {logp_file}")
         
-        log_p = 0.0
-        for smiles, logp in logP_data.items():
-            if smiles == smi:
-                log_p = float(logp)
-                found_smi = True
-                return (log_p, "")
-                #break
+        if lookup_smi in logP_data:
+            return (float(logP_data[lookup_smi]), "")
+        if converted_smi and smi in logP_data:
+            return (float(logP_data[smi]), "")
+        if lookup_smi == "O=[NH+][O-]" and "O=[N+][O-]" in logP_data:
+            return (float(logP_data["O=[N+][O-]"]), "")
+        smi = lookup_smi
 
-    if not found_smi:
-        if converted_smi:
-            smi=real_smi
-        req = ""
-        soup = ""
-        try:
-            session = requests.session()
-            url = "http://vcclab.org/web/alogps/calc?SMILES=" + str(smi.replace("#", "%23"))
-            logger.info("[bead %s] Sending to server: SMILES=%s", str(bead), str(smi))
-            logger.debug("Calling %s", url)
-            req = session.get(url, timeout=15)
-            logger.info("[bead %s] Server responded (status=%s, content_length=%s)", str(bead), req.status_code, len(req.content) if req.content else 0)
-        except requests.exceptions.Timeout:
-            logger.error("[bead %s] Server request TIMED OUT after 15s for SMILES=%s", str(bead), str(smi))
-            print("Error. Timeout connecting to vcclab.org for SMILES: %s" % smi)
-            if forcepred:
-                log_p = wc_log_p
-                logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
-                return (convert_log_k(log_p), "; Wildman-Crippen (server timeout)")
-            else:
-                log_p = 0.0
-                return (convert_log_k(log_p), "; ALOGPS undefined (server timeout)")
-        except requests.exceptions.ConnectionError:
-            logger.error("[bead %s] Connection error to vcclab.org for SMILES=%s", str(bead), str(smi))
-            print("Error. Can't reach vcclab.org to estimate free energy for SMILES: %s" % smi)
-            if forcepred:
-                log_p = wc_log_p
-                logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
-                return (convert_log_k(log_p), "; Wildman-Crippen (connection error)")
-            else:
-                log_p = 0.0
-                return (convert_log_k(log_p), "; ALOGPS undefined (connection error)")
-        except:
-            logger.error("[bead %s] Unexpected error for SMILES=%s", str(bead), str(smi))
-            print("Error. Can't reach vcclab.org to estimate free energy.")
-            exit(1)
-        try:
-            doc = BeautifulSoup(req.content, "lxml")
-        except Exception:
-            raise
-        try:
-            soup = doc.prettify()
-        except:
-            print("Error with BeautifulSoup prettify")
-            exit(1)
-        found_mol_1 = False
-        log_p = None
-        for line in soup.split("\n"):
-            line = line.split()
-            if "mol_1" in line:
-                log_p = float(line[line.index("mol_1") + 1])
-                found_mol_1 = True
-                break
-        logger.debug("[bead %s] Server response parsed, found_mol_1=%s, log_p=%s", str(bead), str(found_mol_1), str(log_p))
-        if not found_mol_1:
-            # If we're forcing a prediction, use Wildman-Crippen
-            if forcepred:
-                if trial:
-                    wrn = (
-                        "; Warning: bead ID "
-                        + str(bead)
-                        + " predicted from Wildman-Crippen. Fragment "
-                        + str(smi)
-                        + "\n"
-                    )
-                    sys.stderr.write(wrn)
-                log_p = wc_log_p
-            else:
-                log_p = 0.0
-                # print("ALOGPS can't predict fragment: %s" % smi)
-                # exit(1)
-        logger.debug("logp value: %7.4f" % log_p)
-        return (convert_log_k(log_p),"; ALOGPS defined bead")
+    if converted_smi and real_smi is not None:
+        smi = real_smi
+    req = ""
+    soup = ""
+    try:
+        session = requests.session()
+        url = "http://vcclab.org/web/alogps/calc?SMILES=" + str(smi.replace("#", "%23"))
+        logger.info("[bead %s] Sending to server: SMILES=%s", str(bead), str(smi))
+        logger.debug("Calling %s", url)
+        req = session.get(url, timeout=15)
+        logger.info("[bead %s] Server responded (status=%s, content_length=%s)", str(bead), req.status_code, len(req.content) if req.content else 0)
+    except requests.exceptions.Timeout:
+        logger.error("[bead %s] Server request TIMED OUT after 15s for SMILES=%s", str(bead), str(smi))
+        print("Error. Timeout connecting to vcclab.org for SMILES: %s" % smi)
+        if forcepred:
+            log_p = wc_log_p
+            logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
+            return (convert_log_k(log_p), "; Wildman-Crippen (server timeout)")
+        else:
+            log_p = 0.0
+            return (convert_log_k(log_p), "; ALOGPS undefined (server timeout)")
+    except requests.exceptions.ConnectionError:
+        logger.error("[bead %s] Connection error to vcclab.org for SMILES=%s", str(bead), str(smi))
+        print("Error. Can't reach vcclab.org to estimate free energy for SMILES: %s" % smi)
+        if forcepred:
+            log_p = wc_log_p
+            logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
+            return (convert_log_k(log_p), "; Wildman-Crippen (connection error)")
+        else:
+            log_p = 0.0
+            return (convert_log_k(log_p), "; ALOGPS undefined (connection error)")
+    except:
+        logger.error("[bead %s] Unexpected error for SMILES=%s", str(bead), str(smi))
+        print("Error. Can't reach vcclab.org to estimate free energy.")
+        exit(1)
+    try:
+        doc = BeautifulSoup(req.content, "lxml")
+    except Exception:
+        raise
+    try:
+        soup = doc.prettify()
+    except:
+        print("Error with BeautifulSoup prettify")
+        exit(1)
+    found_mol_1 = False
+    log_p = None
+    for line in soup.split("\n"):
+        line = line.split()
+        if "mol_1" in line:
+            log_p = float(line[line.index("mol_1") + 1])
+            found_mol_1 = True
+            break
+    logger.debug("[bead %s] Server response parsed, found_mol_1=%s, log_p=%s", str(bead), str(found_mol_1), str(log_p))
+    if not found_mol_1 or log_p is None:
+        # If we're forcing a prediction, use Wildman-Crippen
+        if forcepred:
+            if trial:
+                wrn = (
+                    "; Warning: bead ID "
+                    + str(bead)
+                    + " predicted from Wildman-Crippen. Fragment "
+                    + str(smi)
+                    + "\n"
+                )
+                sys.stderr.write(wrn)
+            log_p = wc_log_p
+        else:
+            log_p = 0.0
+            # print("ALOGPS can't predict fragment: %s" % smi)
+            # exit(1)
+    logger.debug("logp value: %7.4f" % log_p)
+    return (convert_log_k(log_p), "; ALOGPS defined bead")
 
 
 def convert_log_k(log_k):
