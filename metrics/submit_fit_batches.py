@@ -85,9 +85,9 @@ def _is_fit_completed(mol_id: str, cfg: FEConfig) -> bool:
 
 def _ensure_pipeline_base_config(cfg: FEConfig) -> Path:
     out_cfg = cfg.work_dir / "pipeline_base_config.yaml"
-    if out_cfg.exists():
-        return out_cfg
     root_cfg_path = REPO_ROOT / "config.yaml"
+    if out_cfg.exists() and out_cfg.stat().st_mtime >= root_cfg_path.stat().st_mtime:
+        return out_cfg
     with open(root_cfg_path, "r", encoding="utf-8") as fh:
         base_data = yaml.safe_load(fh) or {}
     base_data["systems_dir"] = str(cfg.molecules_dir.resolve())
@@ -129,6 +129,7 @@ def run_fit_batch_worker(
     cfg: FEConfig,
     nruns: int,
     cg_nsteps: int,
+    first_dt: float = 0.005,
     make_plots: bool = False,
     ntomp: int | None = None,
     force: bool = False,
@@ -181,9 +182,24 @@ def run_fit_batch_worker(
                     logger.info("[%s] CG MD refinement cycle %d/%d", mol_id, cycle, nruns)
                     current_step = f"fit_cg_md_c{cycle}"
                     step4_args = ["nsteps", str(cg_nsteps)]
+                    if cycle == 1 and first_dt > 0:
+                        step4_args.extend(["dt", f"{first_dt:.4f}"])
                     if cycle > 1 and (mol_dir / "cg_md" / "system.gro").exists():
                         step4_args.append("md")
-                    _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
+                    try:
+                        _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
+                    except sp.CalledProcessError:
+                        if cycle > 1 and first_dt > 0:
+                            logger.warning(
+                                "[%s] Cycle %d CG MD failed at 10 fs; retrying at dt=%.4f ps.",
+                                mol_id, cycle, first_dt,
+                            )
+                            retry_args = ["nsteps", str(cg_nsteps), "dt", f"{first_dt:.4f}"]
+                            if (mol_dir / "cg_md" / "system.gro").exists():
+                                retry_args.append("md")
+                            _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=retry_args, ntomp=ntomp)
+                        else:
+                            raise
                     current_step = f"fit_cgmd_upd_c{cycle}"
                     step5_args = ["plot"] if make_plots else []
                     _run_pipeline_step("5_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
@@ -304,6 +320,7 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             "--mols", *batch,
             "--nruns", str(args.nruns),
             "--cg-nsteps", str(args.cg_nsteps),
+            "--first-dt", str(args.first_dt),
         ]
         if args.config:
             py_args.extend(["--config", str(Path(args.config).resolve())])
@@ -346,15 +363,16 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Submit SMartini bonded-fitting pipeline jobs (steps 3 -> 4/5 loop) in batches (default n=5)."
+        description="Submit SMartini bonded-fitting pipeline jobs (steps 3 -> 4/5 loop) in batches (default n=3)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
-    parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
+    parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")
     parser.add_argument("--nruns", type=int, default=3, help="Number of CG MD update cycles (default: 3, as in martinize_ligand.sh)")
-    parser.add_argument("--cg-nsteps", type=int, default=200000, help="CG MD steps per refinement cycle (default: 200000 = 2 ns)")
+    parser.add_argument("--cg-nsteps", type=int, default=300000, help="CG MD steps per refinement cycle (default: 300000 = 1.5 ns at 5 fs / 3 ns at 10 fs)")
+    parser.add_argument("--first-dt", type=float, default=0.005, help="Timestep in ps for cycle 1 CG MD (default: 0.005 = 5 fs; cycles 2+ use 10 fs)")
     parser.add_argument("--plot", action="store_true", help="Generate AA/CG internal-coordinate diagnostic plots")
     parser.add_argument("--require-aamd", action="store_true", help="Only include molecules with completed AA-MD outputs")
     parser.add_argument("--skip-completed", action="store_true", help="Skip molecules that already finished fitting")
@@ -385,6 +403,7 @@ def main() -> None:
             cfg=cfg,
             nruns=args.nruns,
             cg_nsteps=args.cg_nsteps,
+            first_dt=args.first_dt,
             make_plots=args.plot,
             ntomp=args.ntomp,
             force=args.force,

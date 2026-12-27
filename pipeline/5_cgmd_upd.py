@@ -409,13 +409,10 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         delta_shift = float(np.abs(aa_mean - cg_mean))
         inv_rel_shift = np.sqrt(aa_std * cg_std) / (delta_shift + 1e-6)
         logger.debug(f"Dihedral ({i},{j},{k},{l}): AA-CG density overlap = {overlap:.4f}, inv rel shift = {inv_rel_shift:.4f}")
-        alpha = overlap
-        alpha = min(alpha, CFG.alpha_max)
-        alpha = max(alpha, CFG.alpha_min)
-        # if len(terms) > 1:
-        #     alpha = min(alpha, 0.05)  
-        if len(terms) > 1:
-            alpha = min(alpha, 0.01)  # Be more conservative when multiple terms already exist to avoid overfitting
+        # Use a fixed damped IBI step so misaligned single- and multi-term torsions converge
+        # within 3 cycles (instead of freezing multi-term dihedrals at alpha <= 0.01).
+        alpha = float(CFG.alpha_max) if len(terms) == 1 else min(float(CFG.alpha_max), 0.15)
+        alpha = max(alpha, float(CFG.alpha_min))
         pmf_aa = -alpha * kT * np.log(aa_density)
         pmf_cg = -alpha * kT * np.log(cg_density)
         pmf_pot = -kT * np.log(pot_density)
@@ -472,8 +469,12 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         def _mean_aa_adjacent_angle(i0: int, j0: int, k0: int) -> float:
             vals = aa_internal.get((i0, j0, k0, "angle"))
             if vals is None:
+                vals = aa_internal.get((k0, j0, i0, "angle"))
+            if vals is None:
                 vals = aa_internal.get((i0, j0, k0, "adj_angle"))
-            return float(np.min(np.asarray(vals, dtype=float)))
+            if vals is None or len(vals) == 0:
+                return 90.0
+            return float(np.mean(np.asarray(vals, dtype=float)))
 
         aa_vals = np.asarray(aa_vals, dtype=float)
         cg_vals = np.asarray(cg_vals, dtype=float)
@@ -518,7 +519,7 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
             theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
             sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
             sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
-            scale_cbt = float((sin_ijk ** 3) * (sin_jkl ** 3))
+            scale_cbt = max(float((sin_ijk ** 3) * (sin_jkl ** 3)), 0.1)
             k_phi_new = float(k_phi_new / scale_cbt)
             k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
 

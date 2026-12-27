@@ -87,10 +87,10 @@ class SMConfig:
     ill_defined_angle_cutoff: float = 160.0
     type9_max_n: int = 6
     use_type11_for_linear: bool = True  # Whether to use type 11 dihedrals for linear angles
-    scale_by_sin3_for_type11: bool = False  # Whether to scale type 11 dihedrals by sin^3(theta)
+    scale_by_sin3_for_type11: bool = False  # Keep False: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
     nbins: int = 120
     min_prob: float = 1e-12
-    fc_scale: float = 0.4  # Scaling factor for initial force constants to roughly account for coupling of the potentials
+    fc_scale: float = 0.6  # Scaling factor for initial force constants to roughly account for coupling of the potentials
     # Optional logP lookup table (absolute path) used for bead-type assignment.
     # When None, the bundled smartini/logP_smi_extended.dat is used.
     logp_file: Optional[str] = None

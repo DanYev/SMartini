@@ -475,29 +475,27 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     exp = np.array([r["exp_dg_ow"] for r in summary_rows], dtype=float)
-    mbar = np.array([r["dg_ow_mbar"] for r in summary_rows], dtype=float)
-    mbar_err = np.array([r["dg_ow_mbar_err"] for r in summary_rows], dtype=float)
-    bar = np.array([r["dg_ow_bar"] for r in summary_rows], dtype=float)
-    ti = np.array([r["dg_ow_ti"] for r in summary_rows], dtype=float)
+    calc = np.array([r.get("dg_ow", r.get("dg_ow_mbar", 0.0)) for r in summary_rows], dtype=float)
+    calc_err = np.array([r.get("dg_ow_err", r.get("dg_ow_mbar_err", 0.0)) for r in summary_rows], dtype=float)
     ha = np.array([r["heavy_atoms"] for r in summary_rows], dtype=float)
     beads = np.array([r["n_beads"] for r in summary_rows], dtype=float)
     subsets = [r["subset"] for r in summary_rows]
 
-    # 1. Parity plot (MBAR Octanol-Water ΔG vs Experimental ΔG in kJ/mol, Fig. 3B convention)
+    # 1. Parity plot (consensus Octanol-Water ΔG vs Experimental ΔG in kJ/mol, Fig. 3B convention)
     fig, ax = plt.subplots(figsize=(6.2, 5.8), dpi=160)
-    lo = min(float(np.min(exp)), float(np.min(mbar))) - 4.0
-    hi = max(float(np.max(exp)), float(np.max(mbar))) + 4.0
+    lo = min(float(np.min(exp)), float(np.min(calc))) - 4.0
+    hi = max(float(np.max(exp)), float(np.max(calc))) + 4.0
     xs = np.linspace(lo, hi, 100)
     ax.plot(xs, xs, "k--", lw=1.2, label="y = x")
     ax.fill_between(xs, xs - 4.0, xs + 4.0, color="gray", alpha=0.14, label="±4 kJ/mol")
 
-    palette = {"smiles_sized": "#7b68be", "sdf_random": "#e66101"}
+    palette = {"smiles_sized": "#7b68be", "sdf_random": "#e66101", "mad_alessandri": "#7b68be"}
     for sub in sorted(set(subsets)):
         mask = np.array([s == sub for s in subsets])
         ax.errorbar(
             exp[mask],
-            mbar[mask],
-            yerr=mbar_err[mask],
+            calc[mask],
+            yerr=calc_err[mask],
             fmt="o",
             ms=6,
             capsize=2.5,
@@ -506,14 +504,14 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
             alpha=0.85,
         )
 
-    diff = mbar - exp
+    diff = calc - exp
     mae = float(np.mean(np.abs(diff)))
     rmse = float(np.sqrt(np.mean(diff ** 2)))
     bias = float(np.mean(diff))
-    if len(exp) >= 2 and np.std(exp) > 0 and np.std(mbar) > 0:
-        r_p = float(np.asarray(stats.pearsonr(exp, mbar)[0]))
+    if len(exp) >= 2 and np.std(exp) > 0 and np.std(calc) > 0:
+        r_p = float(np.asarray(stats.pearsonr(exp, calc)[0]))
         r2 = r_p ** 2
-        rho = float(np.asarray(stats.spearmanr(exp, mbar)[0]))
+        rho = float(np.asarray(stats.spearmanr(exp, calc)[0]))
         stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f} kJ/mol\nMAE = {mae:.2f} kJ/mol\nBias = {bias:+.2f} kJ/mol\nR² = {r2:.3f}\nρ = {rho:.3f}"
     else:
         stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f} kJ/mol\nMAE = {mae:.2f} kJ/mol\nBias = {bias:+.2f} kJ/mol"
@@ -527,7 +525,7 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
     ax.set_ylim(lo, hi)
     ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("Experimental ΔG (kJ/mol)")
-    ax.set_ylabel("SMartini ΔG (kJ/mol, MBAR)")
+    ax.set_ylabel("SMartini ΔG (kJ/mol)")
     ax.set_title("Octanol–Water Transfer Free Energy (ΔG_O→W): Calculated vs. Experimental")
     ax.legend(loc="lower right", frameon=True, fontsize=8.5)
     ax.grid(alpha=0.25)
@@ -535,33 +533,17 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
     fig.savefig(plots_dir / "fe_octanol_parity.png")
     plt.close(fig)
 
-    # 2. Estimator consistency: TI & BAR vs MBAR (in kJ/mol)
-    fig, ax = plt.subplots(figsize=(6.0, 5.2), dpi=160)
-    lo2 = min(float(np.min(mbar)), float(np.min(bar)), float(np.min(ti))) - 2.0
-    hi2 = max(float(np.max(mbar)), float(np.max(bar)), float(np.max(ti))) + 2.0
-    ax.plot([lo2, hi2], [lo2, hi2], "k--", lw=1.0, label="Identity")
-    ax.scatter(mbar, bar, s=42, alpha=0.85, label=f"BAR vs MBAR (MAE={np.mean(np.abs(bar-mbar)):.2f} kJ/mol)")
-    ax.scatter(mbar, ti, s=42, marker="^", alpha=0.85, label=f"TI vs MBAR (MAE={np.mean(np.abs(ti-mbar)):.2f} kJ/mol)")
-    ax.set_xlabel("ΔG_O→W (MBAR, kJ/mol)")
-    ax.set_ylabel("ΔG_O→W (BAR / TI, kJ/mol)")
-    ax.set_title("Free Energy Estimator Consistency (TI vs. BAR vs. MBAR)")
-    ax.legend(frameon=True, fontsize=9)
-    ax.grid(alpha=0.25)
-    fig.tight_layout()
-    fig.savefig(plots_dir / "estimator_comparison.png")
-    plt.close(fig)
-
-    # 3. Error vs molecular size (heavy atoms & CG beads)
+    # 2. Error vs molecular size (heavy atoms & CG beads)
     fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.3), dpi=160, sharey=True)
     axes[0].axhline(0.0, color="gray", ls="--", lw=0.9)
-    axes[0].errorbar(ha, diff, yerr=mbar_err, fmt="o", capsize=2.5, color="#7b68be", alpha=0.85)
+    axes[0].errorbar(ha, diff, yerr=calc_err, fmt="o", capsize=2.5, color="#7b68be", alpha=0.85)
     axes[0].set_xlabel("Heavy Atom Count")
     axes[0].set_ylabel("ΔG Error (Calc − Exp, kJ/mol)")
     axes[0].set_title("Error vs. Heavy Atoms")
     axes[0].grid(alpha=0.25)
 
     axes[1].axhline(0.0, color="gray", ls="--", lw=0.9)
-    axes[1].errorbar(beads, diff, yerr=mbar_err, fmt="s", capsize=2.5, color="#d95f02", alpha=0.85)
+    axes[1].errorbar(beads, diff, yerr=calc_err, fmt="s", capsize=2.5, color="#d95f02", alpha=0.85)
     axes[1].set_xlabel("CG Bead Count (Martini 3)")
     axes[1].set_title("Error vs. CG Beads")
     axes[1].grid(alpha=0.25)
@@ -637,10 +619,10 @@ def _render_md_table(headers: list[str], rows: list[list[str]], align_right: set
 
 
 def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mol_id") -> str:
-    """Build a clear Markdown comparison report (metrics + size breakdown + per-molecule table)."""
+    """Build a concise Markdown report using the TI/BAR/MBAR consensus average ΔG_O→W."""
     rows = list(summary_rows)
     if sort_by == "abs_error":
-        rows.sort(key=lambda r: abs(r["err_mbar_minus_exp"]), reverse=True)
+        rows.sort(key=lambda r: abs(r["err_dg_ow"]), reverse=True)
     elif sort_by == "exp_logp":
         rows.sort(key=lambda r: r["exp_logp"])
     elif sort_by == "size":
@@ -650,8 +632,8 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
 
     exp_all = np.array([r["exp_dg_ow"] for r in rows], dtype=float)
 
-    # 1. Estimator & subset metrics table (in kJ/mol for Octanol-Water ΔG_O->W)
-    metric_headers = ["Group", "Estimator", "n", "RMSE (kJ/mol)", "MAE (kJ/mol)", "Bias (kJ/mol)", "R²", "r", "ρ", "≤2 kJ/mol", "≤4 kJ/mol"]
+    # 1. Overall & subset metrics table (consensus mean of TI/BAR/MBAR in kJ/mol)
+    metric_headers = ["Group", "n", "RMSE (kJ/mol)", "MAE (kJ/mol)", "Bias (kJ/mol)", "R²", "r", "ρ", "≤2 kJ/mol", "≤4 kJ/mol"]
     metric_rows: list[list[str]] = []
     subsets_present = sorted({r["subset"] for r in rows})
     groups: list[tuple[str, list[dict[str, Any]]]] = [("All", rows)]
@@ -661,27 +643,25 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
 
     for grp_name, grp_rows in groups:
         exp_g = np.array([r["exp_dg_ow"] for r in grp_rows], dtype=float)
-        for est_label, est_key in [("MBAR", "dg_ow_mbar"), ("BAR", "dg_ow_bar"), ("TI", "dg_ow_ti")]:
-            calc_g = np.array([r[est_key] for r in grp_rows], dtype=float)
-            m = _calc_metrics(exp_g, calc_g)
-            diff_g = calc_g - exp_g
-            w2 = 100.0 * float(np.mean(np.abs(diff_g) <= 2.0))
-            w4 = 100.0 * float(np.mean(np.abs(diff_g) <= 4.0))
-            metric_rows.append([
-                grp_name,
-                est_label,
-                str(m["n"]),
-                _fmt_num(m["rmse"]),
-                _fmt_num(m["mae"]),
-                _fmt_num(m["bias"], "+.2f"),
-                _fmt_num(m["r2"], ".3f"),
-                _fmt_num(m["r"], ".3f"),
-                _fmt_num(m["rho"], ".3f"),
-                f"{w2:.1f}%",
-                f"{w4:.1f}%",
-            ])
+        calc_g = np.array([r["dg_ow"] for r in grp_rows], dtype=float)
+        m = _calc_metrics(exp_g, calc_g)
+        diff_g = calc_g - exp_g
+        w2 = 100.0 * float(np.mean(np.abs(diff_g) <= 2.0))
+        w4 = 100.0 * float(np.mean(np.abs(diff_g) <= 4.0))
+        metric_rows.append([
+            grp_name,
+            str(m["n"]),
+            _fmt_num(m["rmse"]),
+            _fmt_num(m["mae"]),
+            _fmt_num(m["bias"], "+.2f"),
+            _fmt_num(m["r2"], ".3f"),
+            _fmt_num(m["r"], ".3f"),
+            _fmt_num(m["rho"], ".3f"),
+            f"{w2:.1f}%",
+            f"{w4:.1f}%",
+        ])
 
-    # 2. Size-bin breakdown (MBAR, kJ/mol)
+    # 2. Size-bin breakdown (kJ/mol)
     bin_order = ["XS_5-8", "S_9-13", "M_14-19", "L_20-27", "XL_28-45"]
     seen_bins = [b for b in bin_order if any(r["size_bin"] == b for r in rows)]
     other_bins = sorted({r["size_bin"] for r in rows} - set(seen_bins))
@@ -690,7 +670,7 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
     for bname in seen_bins + other_bins:
         brows = [r for r in rows if r["size_bin"] == bname]
         exp_b = np.array([r["exp_dg_ow"] for r in brows], dtype=float)
-        calc_b = np.array([r["dg_ow_mbar"] for r in brows], dtype=float)
+        calc_b = np.array([r["dg_ow"] for r in brows], dtype=float)
         m = _calc_metrics(exp_b, calc_b)
         size_rows.append([
             bname,
@@ -702,11 +682,11 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
             _fmt_num(m["bias"], "+.2f"),
         ])
 
-    # 3. Per-molecule comparison table (kJ/mol, Fig. 3B convention ΔG_O->W = +RT ln(10) logP)
+    # 3. Per-molecule comparison table (consensus TI/BAR/MBAR mean, kJ/mol)
     mol_headers = [
         "ID", "Name", "Subset", "HA", "Beads",
-        "Exp ΔG (kJ/mol)", "MBAR ΔG", "BAR ΔG", "TI ΔG",
-        "Err (MBAR-Exp)", "dG_solv(W)", "dG_solv(O)", "Exp logP",
+        "Exp ΔG (kJ/mol)", "Calc ΔG (kJ/mol)", "Err (Calc-Exp)",
+        "dG_solv(W)", "dG_solv(O)", "Exp logP", "Calc logP",
     ]
     mol_table_rows: list[list[str]] = []
     for r in rows:
@@ -718,39 +698,36 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
             str(r["heavy_atoms"]),
             str(r["n_beads"]),
             f"{r['exp_dg_ow']:+.2f}",
-            f"{r['dg_ow_mbar']:+.2f} ± {r['dg_ow_mbar_err']:.2f}",
-            f"{r['dg_ow_bar']:+.2f} ± {r['dg_ow_bar_err']:.2f}",
-            f"{r['dg_ow_ti']:+.2f} ± {r['dg_ow_ti_err']:.2f}",
-            f"{r['err_dg_ow_mbar']:+.2f}",
-            f"{r['dg_solv_water_mbar']:+.2f}",
-            f"{r['dg_solv_octanol_mbar']:+.2f}",
+            f"{r['dg_ow']:+.2f} ± {r['dg_ow_err']:.2f}",
+            f"{r['err_dg_ow']:+.2f}",
+            f"{r['dg_solv_water']:+.2f}",
+            f"{r['dg_solv_octanol']:+.2f}",
             f"{r['exp_logp']:+.2f}",
+            f"{r['logp']:+.2f}",
         ])
 
     sections = [
         "# Martini 3 Octanol–Water Transfer Free Energy Report",
         "",
-        f"Completed compounds: **{len(rows)}** | Experimental ΔG_O→W range: `{exp_all.min():.2f}` to `{exp_all.max():.2f}` kJ/mol",
+        f"Completed compounds: **{len(rows)}** | Consensus estimate: mean of TI, BAR & MBAR | Experimental ΔG_O→W range: `{exp_all.min():.2f}` to `{exp_all.max():.2f}` kJ/mol",
         "",
         "## Overall Accuracy (Octanol–Water ΔG_O→W in kJ/mol)",
         "",
-        _render_md_table(metric_headers, metric_rows, align_right={2, 3, 4, 5, 6, 7, 8, 9, 10}),
+        _render_md_table(metric_headers, metric_rows, align_right={1, 2, 3, 4, 5, 6, 7, 8, 9}),
         "",
-        "## Error Breakdown by Molecular Size (MBAR, kJ/mol)",
+        "## Error Breakdown by Molecular Size (kJ/mol)",
         "",
         _render_md_table(size_headers, size_rows, align_right={1, 2, 3, 4, 5, 6}),
         "",
         "## Per-Molecule Results (kJ/mol)",
         "",
-        _render_md_table(mol_headers, mol_table_rows, align_right={3, 4, 5, 6, 7, 8, 9, 10, 11, 12}),
+        _render_md_table(mol_headers, mol_table_rows, align_right={3, 4, 5, 6, 7, 8, 9, 10, 11}),
         "",
         "## Plots",
         "",
-        "- `plots/fe_octanol_parity.png` — Predicted (MBAR) vs. Experimental Octanol–Water ΔG (kJ/mol)",
         "- `plots/metrics_overview.png` — SASA (A), Octanol–Water ΔG (B), and Bonded Wasserstein (C) via `plot_metrics.py`",
-        "- `plots/estimator_comparison.png` — TI vs. BAR vs. MBAR consistency check (kJ/mol)",
+        "- `plots/fe_octanol_parity.png` — Predicted vs. Experimental Octanol–Water ΔG (kJ/mol)",
         "- `plots/error_by_size.png` — Signed ΔG error vs. heavy atoms and CG beads",
-        "- `plots/dhdl_profiles/<MOL_ID>_dhdl.png` — Per-molecule decoupling curves",
         "",
     ]
     return "\n".join(sections)
@@ -861,7 +838,8 @@ def analyze_and_cache_molecule(
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             cached_mtime = float(cached.get("source_mtime", -1.0))
             has_gmx = all(leg.get("dg_dec_gmx_bar") is not None for leg in cached.get("legs", []))
-            if abs(cached_mtime - src_mtime) < 1e-3 and (not use_gmx_bar or has_gmx):
+            has_consensus = "dg_ow" in (cached.get("summary") or {})
+            if has_consensus and abs(cached_mtime - src_mtime) < 1e-3 and (not use_gmx_bar or has_gmx):
                 return cached.get("summary"), list(cached.get("legs", []))
         except Exception:
             pass
@@ -882,39 +860,46 @@ def analyze_and_cache_molecule(
     exp_logp = float(row["exp_logp"])
     exp_dg_ow = exp_logp * rt_ln10
 
-    # dG_W->O = dG_solv(O) - dG_solv(W) = dG_dec(W) - dG_dec(O)
-    # dG_O->W = dG_solv(W) - dG_solv(O) = dG_dec(O) - dG_dec(W) = +RT ln(10) * logP_OW (Fig. 3B sign)
+    # Consensus average across TI, BAR, and MBAR:
+    # dG_O->W = dG_solv(W) - dG_solv(O) = dG_dec(O) - dG_dec(W) = +RT ln(10) * logP_OW
+    dg_ow_vals: list[float] = []
+    dg_ow_errs: list[float] = []
+    dg_solv_w_vals: list[float] = []
+    dg_solv_o_vals: list[float] = []
+    for est in ("ti", "bar", "mbar"):
+        dg_dec_w = float(w_res[f"dg_dec_{est}"])
+        dg_dec_o = float(o_res[f"dg_dec_{est}"])
+        dg_ow_est = dg_dec_o - dg_dec_w
+        err_est = math.hypot(float(w_res[f"err_dec_{est}"]), float(o_res[f"err_dec_{est}"]))
+        dg_ow_vals.append(dg_ow_est)
+        dg_ow_errs.append(err_est)
+        dg_solv_w_vals.append(-dg_dec_w)
+        dg_solv_o_vals.append(-dg_dec_o)
+
+    dg_ow_mean = float(np.mean(dg_ow_vals))
+    rms_stat_err = float(np.sqrt(np.mean(np.square(dg_ow_errs))))
+    est_spread = float(np.std(dg_ow_vals, ddof=1)) if len(dg_ow_vals) > 1 else 0.0
+    dg_ow_err = math.hypot(rms_stat_err, est_spread)
+    logp_mean = dg_ow_mean / rt_ln10
+    logp_err = dg_ow_err / rt_ln10
+
     entry: dict[str, Any] = {
         "mol_id": mol_id,
         "subset": row.get("subset", ""),
-        "input_type": row.get("input_type", ""),
-        "smiles": row.get("smiles", ""),
         "name": row.get("name", ""),
         "heavy_atoms": int(row["heavy_atoms"]),
         "n_beads": w_res["n_beads"],
         "size_bin": row.get("size_bin", ""),
-        "exp_logp": exp_logp,
         "exp_dg_ow": round(exp_dg_ow, 4),
-        "dg_solv_water_mbar": -w_res["dg_dec_mbar"],
-        "dg_solv_water_err": w_res["err_dec_mbar"],
-        "dg_solv_octanol_mbar": -o_res["dg_dec_mbar"],
-        "dg_solv_octanol_err": o_res["err_dec_mbar"],
+        "dg_ow": round(dg_ow_mean, 4),
+        "dg_ow_err": round(dg_ow_err, 4),
+        "err_dg_ow": round(dg_ow_mean - exp_dg_ow, 4),
+        "exp_logp": exp_logp,
+        "logp": round(logp_mean, 4),
+        "logp_err": round(logp_err, 4),
+        "dg_solv_water": round(float(np.mean(dg_solv_w_vals)), 4),
+        "dg_solv_octanol": round(float(np.mean(dg_solv_o_vals)), 4),
     }
-    for est in ("ti", "bar", "mbar"):
-        dg_wo = w_res[f"dg_dec_{est}"] - o_res[f"dg_dec_{est}"]
-        dg_ow = -dg_wo
-        err_wo = math.hypot(w_res[f"err_dec_{est}"], o_res[f"err_dec_{est}"])
-        logp_calc = dg_ow / rt_ln10
-        logp_err = err_wo / rt_ln10
-        entry[f"dg_ow_{est}"] = round(dg_ow, 4)
-        entry[f"dg_ow_{est}_err"] = round(err_wo, 4)
-        entry[f"dg_wo_{est}"] = round(dg_wo, 4)
-        entry[f"dg_wo_{est}_err"] = round(err_wo, 4)
-        entry[f"logp_{est}"] = round(logp_calc, 4)
-        entry[f"logp_{est}_err"] = round(logp_err, 4)
-
-    entry["err_dg_ow_mbar"] = round(entry["dg_ow_mbar"] - exp_dg_ow, 4)
-    entry["err_mbar_minus_exp"] = round(entry["logp_mbar"] - exp_logp, 4)
 
     if plots_dir is not None:
         plot_dhdl_profile(
@@ -933,13 +918,12 @@ def analyze_and_cache_molecule(
     _atomic_write_text(cache_path, json.dumps(cache_payload, indent=2) + "\n")
 
     logger.info(
-        "[%s] exp=%.2f | MBAR=%.2f±%.2f | BAR=%.2f±%.2f | TI=%.2f±%.2f | dG_W->O=%.2f kJ/mol",
+        "[%s] exp_dG=%+.2f | calc_dG=%+.2f±%.2f kJ/mol | exp_logP=%.2f | calc_logP=%.2f±%.2f",
         mol_id,
+        exp_dg_ow,
+        entry["dg_ow"], entry["dg_ow_err"],
         exp_logp,
-        entry["logp_mbar"], entry["logp_mbar_err"],
-        entry["logp_bar"], entry["logp_bar_err"],
-        entry["logp_ti"], entry["logp_ti_err"],
-        entry["dg_wo_mbar"],
+        entry["logp"], entry["logp_err"],
     )
     return entry, legs
 

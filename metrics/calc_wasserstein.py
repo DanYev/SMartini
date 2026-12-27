@@ -126,8 +126,13 @@ def compute_internal_wasserstein(
     angle_dists: list[float] = []
     dihedral_dists: list[float] = []
 
+    seen_bonds: set[tuple[int, int]] = set()
     for bond in topo.bonds:
         i, j = int(bond[0]), int(bond[1])
+        key = (i, j)
+        if key in seen_bonds:
+            continue
+        seen_bonds.add(key)
         aa_vals = aa_internal.get((i, j, "constraint"))
         if aa_vals is None:
             aa_vals = aa_internal.get((i, j, "bond"))
@@ -137,8 +142,13 @@ def compute_internal_wasserstein(
             if not math.isnan(d):
                 bond_dists.append(round(d, 6))
 
+    seen_constraints: set[tuple[int, int]] = set()
     for constraint in topo.constraints:
         i, j = int(constraint[0]), int(constraint[1])
+        key = (i, j)
+        if key in seen_constraints:
+            continue
+        seen_constraints.add(key)
         aa_vals = aa_internal.get((i, j, "constraint"))
         cg_vals = cg_internal.get((i, j, "constraint"))
         if aa_vals is not None and cg_vals is not None:
@@ -146,8 +156,13 @@ def compute_internal_wasserstein(
             if not math.isnan(d):
                 constraint_dists.append(round(d, 6))
 
+    seen_angles: set[tuple[int, int, int]] = set()
     for angle in topo.angles:
         i, j, k = int(angle[0]), int(angle[1]), int(angle[2])
+        key = (i, j, k)
+        if key in seen_angles:
+            continue
+        seen_angles.add(key)
         aa_vals = aa_internal.get((i, j, k, "angle"))
         cg_vals = cg_internal.get((i, j, k, "angle"))
         if aa_vals is not None and cg_vals is not None:
@@ -155,8 +170,14 @@ def compute_internal_wasserstein(
             if not math.isnan(d):
                 angle_dists.append(round(d, 6))
 
+    # Deduplicate multi-harmonic funct=9 dihedrals (same (i, j, k, l) quartet appears once per multiplicity)
+    seen_dihedrals: set[tuple[int, int, int, int]] = set()
     for dihedral in topo.dihedrals:
         i, j, k, l_idx = int(dihedral[0]), int(dihedral[1]), int(dihedral[2]), int(dihedral[3])
+        key = (i, j, k, l_idx)
+        if key in seen_dihedrals:
+            continue
+        seen_dihedrals.add(key)
         aa_vals = aa_internal.get((i, j, k, l_idx, "dihedral"))
         cg_vals = cg_internal.get((i, j, k, l_idx, "dihedral"))
         if aa_vals is not None and cg_vals is not None:

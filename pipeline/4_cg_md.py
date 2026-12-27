@@ -1,4 +1,5 @@
 import logging
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -67,7 +68,6 @@ def setup(sysdir, sysname):
         "martini_v3.0.0_phospholipids_v1.itp",
         "martini_v3.0.0_nucleobases_v1.itp",
         "martini_v3.0.0_sugars_v2.itp",
-        "martini_v3.0.0_small_molecules_v2.itp",
     ]
     copied_ff_files = []
     for ff_name in preferred_ff_order:
@@ -144,7 +144,7 @@ def setup(sysdir, sysname):
             _write_group(ndx, "Solvent", solvent_idx)
 
     
-def md_npt(sysdir, sysname, runname, nsteps=NSTEPS): 
+def md_npt(sysdir, sysname, runname, nsteps=NSTEPS, dt=None):
     """Run CG energy minimization and production MD in GROMACS."""
     root = Path(sysdir).resolve() / sysname
     rundir = root / "mdrun"
@@ -163,6 +163,17 @@ def md_npt(sysdir, sysname, runname, nsteps=NSTEPS):
         src = data_dir / src_name
         if src.exists():
             shutil.copy(src, mdpdir / src_name)
+    if dt is not None:
+        md_mdp = mdpdir / "mdp_md.mdp"
+        if md_mdp.exists():
+            txt = md_mdp.read_text(encoding="utf-8")
+            txt = re.sub(
+                r"(?m)^(\s*dt\s*=\s*)[^\s;]+",
+                rf"\g<1>{float(dt):.4f}",
+                txt,
+            )
+            md_mdp.write_text(txt, encoding="utf-8")
+            logger.info("Overrode CG MD timestep dt = %.4f ps", float(dt))
     ntomp = get_ntomp()
     rundir.mkdir(parents=True, exist_ok=True)
     with cd(rundir):
@@ -186,11 +197,14 @@ def trjconv(sysdir, sysname, runname):
 
 if __name__ == "__main__":
     nsteps = -2
+    dt_override = None
     if "nsteps" in sys.argv:
         nsteps = int(sys.argv[sys.argv.index("nsteps") + 1])
+    if "dt" in sys.argv:
+        dt_override = float(sys.argv[sys.argv.index("dt") + 1])
     if "md" not in sys.argv:
         setup(sysdir, sysname)
-    md_npt(sysdir, sysname, runname, nsteps=nsteps)
+    md_npt(sysdir, sysname, runname, nsteps=nsteps, dt=dt_override)
     trjconv(sysdir, sysname, runname)
 
 

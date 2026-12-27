@@ -65,7 +65,7 @@ cg_selection: all
 # Refinement settings (Fitting, filtering, and optimization)
 # -----------------------------------------------------------------------------
 temperature: 300.0
-fc_scale: 0.4                       # Scaling factor for initial force constants to roughly account for coupling of the potentials
+fc_scale: 0.6                       # Scaling factor for initial force constants to roughly account for coupling of the potentials
 # Lower and upper ranges for bond constants
 bond_k_lower: 2000.0                
 bond_k_upper: 50000.0
@@ -77,7 +77,7 @@ dihedral_k_upper: 1000.0
 ill_defined_angle_cutoff: 160.0     # Will use type 11 dihedrals if one of the base angles is ill defined
 type9_max_n: 6                      # Max number of harmonics for type 9 dihedrals
 use_type11_for_linear: true         # Whether to use type 11 dihedrals for linear angles
-scale_by_sin3_for_type11: false     # Whether to scale type 11 dihedrals by sin^3(theta)
+scale_by_sin3_for_type11: false     # Keep false: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
 # Histograms
 nbins: 120
 min_prob: 1.0e-12

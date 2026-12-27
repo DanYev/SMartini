@@ -75,7 +75,7 @@ def _style_square_axes(ax: Any, lo: float, hi: float) -> None:
 def draw_panel_a_sasa(
     ax: Any,
     sasa_rows: list[dict[str, str]],
-    label_outliers: int = 5,
+    label_outliers: int = 0,
     show_fit: bool = False,
 ) -> None:
     if not sasa_rows:
@@ -156,12 +156,17 @@ def draw_panel_b_fe(
 
         ow_col = f"dg_ow_{estimator}"
         wo_col = f"dg_wo_{estimator}"
-        err_col = f"dg_ow_{estimator}_err" if f"dg_ow_{estimator}_err" in r else f"dg_wo_{estimator}_err"
-        if ow_col in r and r[ow_col] != "":
+        if "dg_ow" in r and r["dg_ow"] != "":
+            calc_val = float(r["dg_ow"])
+            err_val = float(r["dg_ow_err"]) if r.get("dg_ow_err") else 0.0
+        elif ow_col in r and r[ow_col] != "":
             calc_val = float(r[ow_col])
+            err_col = f"dg_ow_{estimator}_err"
+            err_val = float(r[err_col]) if err_col in r and r[err_col] != "" else 0.0
         else:
             calc_val = -float(r[wo_col])
-        err_val = float(r[err_col]) if err_col in r and r[err_col] != "" else 0.0
+            err_col = f"dg_wo_{estimator}_err"
+            err_val = float(r[err_col]) if err_col in r and r[err_col] != "" else 0.0
 
         exp_dg_list.append(exp_val)
         calc_dg_list.append(calc_val)
@@ -346,7 +351,7 @@ def main() -> None:
     parser.add_argument("--wass-terms-csv", type=str, default=None, help="Override wasserstein_terms.csv path")
     parser.add_argument("--wass-summary-csv", type=str, default=None, help="Override wasserstein_summary.csv path")
     parser.add_argument("--estimator", choices=["mbar", "bar", "ti"], default="mbar")
-    parser.add_argument("--label-outliers", type=int, default=5, help="Number of largest SASA outliers to label (default: 5)")
+    parser.add_argument("--label-outliers", type=int, default=0, help="Number of largest SASA outliers to label (default: 0)")
     parser.add_argument("--errbars", action="store_true", help="Show uncertainty error bars on Panel B")
     parser.add_argument("--per-molecule", action="store_true", help="Plot per-molecule mean Wasserstein instead of per-term")
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")

@@ -499,17 +499,28 @@ def boltzmann_invert_dihedrals(topo,
             comment = existing_terms[0][8]
 
         # If the dihedral is ill-defined due to near-linear adjacent angles,
-        # only fit CBT (funct=11).
+        # fit CBT (funct=11). Only trigger CBT when a flanking angle actually
+        # approaches CFG.ill_defined_angle_cutoff (e.g. >= 160 deg) rather than
+        # on every bent flexible funct=1 angle, so asymmetric torsions keep funct=9.
         a1 = get_eq_angle(i, j, k)
         a2 = get_eq_angle(j, k, l)
+
+        def _is_near_linear(x: int, y: int, z: int, eq_ang: float | None) -> bool:
+            if eq_ang is None:
+                return True
+            if eq_ang >= CFG.ill_defined_angle_cutoff:
+                return True
+            vals = internal_coords.get((x, y, z, "angle"))
+            if vals is None:
+                vals = internal_coords.get((z, y, x, "angle"))
+            if vals is not None and len(vals) > 0:
+                if float(np.percentile(vals, 95)) >= CFG.ill_defined_angle_cutoff:
+                    return True
+            return False
+
         ill_defined = (a1 is None or a2 is None)
-        # If either flanking angle is a linear-fragment angle (type 2),
-        # the dihedral is ill-defined and must use type 11 (CBT).
-        has_linear_angle = (
-            (i, j, k) in linear_angle_set
-            or (j, k, l) in linear_angle_set
-        )
-        ill_defined = ill_defined or (has_linear_angle and CFG.use_type11_for_linear)
+        if CFG.use_type11_for_linear:
+            ill_defined = ill_defined or _is_near_linear(i, j, k, a1) or _is_near_linear(j, k, l, a2)
 
         if ill_defined:
             (kphi, a), density = fit_type11_dihedral(

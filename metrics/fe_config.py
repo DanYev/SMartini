@@ -30,7 +30,6 @@ MARTINI_FF_FILES = [
     "martini_v3.0.0_phospholipids_v1.itp",
     "martini_v3.0.0_nucleobases_v1.itp",
     "martini_v3.0.0_sugars_v2.itp",
-    "martini_v3.0.0_small_molecules_v2.itp",
 ]
 
 # R in kJ / (mol * K)
