@@ -3,7 +3,7 @@
 
 Splits selected compounds from ``datasets/test_set/test_set.csv`` into batches
 of ``n`` molecules (default ``n=5``) and submits one SLURM job per batch via
-``reforge.cli.sbatch`` (using ``free_energy/run_fe_job.sh``).
+``reforge.cli.sbatch`` (using ``metrics/run_fe_job.sh``).
 
 Each batch job executes ``cg -> setup -> run`` sequentially for the molecules
 in that batch (continuing past any individual molecule failure and skipping
@@ -11,16 +11,16 @@ already-completed lambda windows).
 
 Usage:
     # Preview batches without submitting
-    python free_energy/submit_fe_batches.py --dry-run
+    python metrics/submit_fe_batches.py --dry-run
 
     # Submit all fitted compounds in batches of 5 (20 SLURM jobs)
-    python free_energy/submit_fe_batches.py --require-fitted --skip-completed
+    python metrics/submit_fe_batches.py --require-fitted --skip-completed
 
     # Custom batch size, subset, or SLURM wall time (htc max is 04:00:00; use --partition public for >4h)
-    python free_energy/submit_fe_batches.py -n 5 --subset smiles_sized --time 04:00:00
+    python metrics/submit_fe_batches.py -n 5 --subset smiles_sized --time 04:00:00
 
     # Run locally instead of sbatch (for testing)
-    python free_energy/submit_fe_batches.py --local --mols SMI006 SDF001 -n 2
+    python metrics/submit_fe_batches.py --local --mols SMI006 SDF001 -n 2
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from free_energy.fe_config import FE_DIR, FEConfig, load_config, load_test_set
+from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("fe.batch")
@@ -157,7 +157,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         ]
         if missing:
             logger.error(
-                "Missing equilibrated solvent box(es): %s. Run `python free_energy/0_prep_solvents.py` first.",
+                "Missing equilibrated solvent box(es): %s. Run `python metrics/0_prep_solvents.py` first.",
                 ", ".join(str(p) for p in missing),
             )
             sys.exit(1)
@@ -265,7 +265,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Submit Martini 3 FE calculations to SLURM in batches (default n=5)."
     )
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")

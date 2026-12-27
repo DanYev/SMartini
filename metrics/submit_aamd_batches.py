@@ -3,7 +3,7 @@
 
 Splits compounds from ``datasets/test_set/test_set.csv`` into batches of ``n``
 molecules (default ``n=5``) and submits one GPU SLURM job per batch via
-``reforge.cli.dojob`` / ``sbatch`` (using ``free_energy/run_fe_job.sh``).
+``reforge.cli.dojob`` / ``sbatch`` (using ``metrics/run_fe_job.sh``).
 
 For each molecule in a batch, executes the SMartini ``pipeline/`` scripts
 (similar to ``martinize_ligand.sh``) with 2 ns GPU AA MD by default:
@@ -16,13 +16,13 @@ and ``submit_fe_batches.py`` consume them directly.
 
 Usage:
     # Preview GPU AA-MD batches without submitting
-    python free_energy/submit_aamd_batches.py --dry-run
+    python metrics/submit_aamd_batches.py --dry-run
 
     # Submit all 100 compounds in batches of 5 (20 GPU jobs on htc)
-    python free_energy/submit_aamd_batches.py --skip-completed
+    python metrics/submit_aamd_batches.py --skip-completed
 
     # Customize batch size, AA duration, or GPU request
-    python free_energy/submit_aamd_batches.py -n 5 --aa-ns 2.0 --gres gpu:1 --time 04:00:00
+    python metrics/submit_aamd_batches.py -n 5 --aa-ns 2.0 --gres gpu:1 --time 04:00:00
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from free_energy.fe_config import FE_DIR, FEConfig, load_config, load_test_set
+from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("pipeline.aamd_batch")
@@ -304,7 +304,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Submit SMartini AA-MD pipeline jobs (steps 0->1->2, 2 ns on GPUs) in batches (default n=5)."
     )
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")

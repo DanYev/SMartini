@@ -84,13 +84,14 @@ slurm*.err
 **/aa_md*/
 **/cg_md*/
 
-# ---- Metrics / free energy simulations (ignore trajectory/run junk, keep summary results) ----
+# ---- Metrics / free energy simulations (ignore trajectory/run junk, keep summary results & plots) ----
 free_energy/work/*
 metrics/work/*
-!metrics/work/cg_summary.csv
-!metrics/work/results/
-!metrics/work/results/**
-metrics/work/results/plots/dhdl_profiles/
+!metrics/work/*.csv
+!metrics/work/*.md
+!metrics/work/plots/
+!metrics/work/plots/*.png
+metrics/work/cg_summary.csv
 **/dhdl_profiles/
 *.xtc
 *.trr

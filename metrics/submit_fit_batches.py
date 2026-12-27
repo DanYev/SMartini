@@ -16,13 +16,13 @@ their ``<MOL>_initial.itp`` is copied directly to ``<MOL>.itp``.
 
 Usage:
     # Preview fitting batches without submitting
-    python free_energy/submit_fit_batches.py --dry-run --require-aamd --skip-completed
+    python metrics/submit_fit_batches.py --dry-run --require-aamd --skip-completed
 
     # Submit fitting batches of 5 (CPU-only on htc: 2 CPUs, 2G RAM, 04:00:00)
-    python free_energy/submit_fit_batches.py --require-aamd --skip-completed
+    python metrics/submit_fit_batches.py --require-aamd --skip-completed
 
     # Customize refinement cycles / CG MD length / plotting
-    python free_energy/submit_fit_batches.py -n 5 --nruns 3 --cg-nsteps 200000 --plot
+    python metrics/submit_fit_batches.py -n 5 --nruns 3 --cg-nsteps 200000 --plot
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import dojob
 
-from free_energy.fe_config import FE_DIR, FEConfig, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import FE_DIR, FEConfig, load_config, load_test_set, parse_itp_info
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("pipeline.fit_batch")
@@ -309,7 +309,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Submit SMartini bonded-fitting pipeline jobs (steps 3 -> 4/5 loop) in batches (default n=5)."
     )
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")

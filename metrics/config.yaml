@@ -6,7 +6,7 @@
 test_set_csv: datasets/test_set/test_set.csv
 
 # Working directory for solvents, CG topologies, FE runs, and analysis outputs
-work_dir: free_energy/work
+work_dir: metrics/work
 
 # Thermodynamic conditions
 temperature: 300.0               # K (Martini 3 standard)
@@ -80,5 +80,12 @@ slurm:
     qos: public
     time: "04:00:00"
     cpus_per_task: 2
+    mem: "2G"
+    gres: ""
+  sasa:
+    partition: htc
+    qos: public
+    time: "01:00:00"
+    cpus_per_task: 1
     mem: "2G"
     gres: ""

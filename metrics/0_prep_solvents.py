@@ -9,7 +9,7 @@ Creates equilibrated NPT boxes in ``<work_dir>/solvents/``:
 Usage:
     module load gromacs/2023.4-gpu
     conda activate smartini
-    python free_energy/0_prep_solvents.py [--config free_energy/config.yaml] [--all] [--force]
+    python metrics/0_prep_solvents.py [--config metrics/config.yaml] [--all] [--force]
 """
 
 from __future__ import annotations
@@ -27,14 +27,14 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import change_directory
 
-from free_energy.fe_config import (
+from metrics.fe_config import (
     FEConfig,
     copy_martini_ff,
     get_martini_params_dir,
     load_config,
     run_gmx,
 )
-from free_energy.mdp_templates import solvent_em_mdp, solvent_npt_mdp
+from metrics.mdp_templates import solvent_em_mdp, solvent_npt_mdp
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("fe.solvents")
@@ -209,7 +209,7 @@ def prepare_octanol_box(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare reusable Martini 3 solvent boxes.")
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics config.yaml")
     parser.add_argument("--all", action="store_true", help="Build both wet and dry octanol boxes")
     parser.add_argument("--force", action="store_true", help="Rebuild boxes even if they exist")
     parser.add_argument("--eq-nsteps", type=int, default=None, help="Override solvent NPT equilibration steps")

@@ -6,8 +6,8 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=2G
-#SBATCH -o free_energy/work/slurm_logs/fe.%A.out
-#SBATCH -e free_energy/work/slurm_logs/fe.%A.err
+#SBATCH -o metrics/work/slurm_logs/fe.%A.out
+#SBATCH -e metrics/work/slurm_logs/fe.%A.err
 
 set -euo pipefail
 

@@ -13,21 +13,24 @@ Method matches ``scripts/analysis.py``:
          default probe = 0.14 nm, configurable via ``--cg-probe``, e.g. 0.191 nm
          as in Auto-MartiniM3 Szczuka et al., JCTC 2026)
 
-Outputs (in ``<work_dir>/results/``):
+Outputs (in ``<work_dir>/``):
   - ``sasa_summary.csv``
   - ``sasa_report.md``
 
 Usage:
     mamba activate smartini
-    python free_energy/calc_sasa.py [--mols SMI006 ...] [--max-frames 200] [--cg-probe 0.14]
+    python metrics/calc_sasa.py [--mols SMI006 ...] [--max-frames 200] [--cg-probe 0.14]
+    python metrics/calc_sasa.py --merge   # aggregate per-molecule sasa.json files
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import logging
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -40,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from free_energy.fe_config import FEConfig, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import FEConfig, load_config, load_test_set, parse_itp_info
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.sasa")
@@ -271,9 +274,111 @@ def build_sasa_report(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+SASA_CACHE_NAME = "sasa.json"
+SASA_CSV_FIELDS = [
+    "mol_id",
+    "subset",
+    "name",
+    "heavy_atoms",
+    "size_bin",
+    "aa_n_frames",
+    "aa_n_atoms",
+    "aa_sasa_mean",
+    "aa_sasa_std",
+    "cg_n_frames",
+    "cg_n_beads",
+    "cg_sasa_mean",
+    "cg_sasa_std",
+    "sasa_diff",
+    "sasa_rel_err_pct",
+]
+
+
+def has_sasa_trajectories(mol_dir: Path, mol_id: str) -> bool:
+    itp_path = mol_dir / f"{mol_id}.itp"
+    if not itp_path.exists():
+        itp_path = mol_dir / f"{mol_id}_initial.itp"
+    return (
+        (mol_dir / "aa_md" / "topology.pdb").exists()
+        and (mol_dir / "aa_md" / "samples.xtc").exists()
+        and (mol_dir / "cg_md" / "mdrun" / "topology.pdb").exists()
+        and (mol_dir / "cg_md" / "mdrun" / "samples.xtc").exists()
+        and itp_path.exists()
+    )
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def save_molecule_sasa_cache(mol_dir: Path, row: dict[str, Any]) -> Path:
+    cache_path = mol_dir / SASA_CACHE_NAME
+    _atomic_write_text(cache_path, json.dumps(row, indent=2) + "\n")
+    return cache_path
+
+
+def write_sasa_outputs(results: list[dict[str, Any]], out_csv: Path) -> tuple[Path, Path, str]:
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [k for k in SASA_CSV_FIELDS if k in results[0]]
+    for k in results[0]:
+        if k not in fieldnames:
+            fieldnames.append(k)
+
+    tmp_csv = out_csv.with_name(f".{out_csv.name}.{os.getpid()}.tmp")
+    with open(tmp_csv, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(results)
+    os.replace(tmp_csv, out_csv)
+
+    report_md = build_sasa_report(results)
+    report_path = out_csv.with_name("sasa_report.md")
+    _atomic_write_text(report_path, report_md)
+    return out_csv, report_path, report_md
+
+
+def merge_cached_sasa(
+    cfg: FEConfig,
+    subset: str | None = None,
+    mol_ids: list[str] | None = None,
+    out_csv: Path | None = None,
+) -> tuple[list[dict[str, Any]], Path | None, Path | None, str]:
+    manifest = load_test_set(cfg.test_set_csv, subset=subset, mol_ids=mol_ids)
+    results: list[dict[str, Any]] = []
+    for m in manifest:
+        mol_id = m["mol_id"]
+        cache_path = cfg.molecules_dir / mol_id / SASA_CACHE_NAME
+        if not cache_path.exists():
+            continue
+        try:
+            data = json.loads(cache_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("[%s] Ignoring unreadable %s: %s", mol_id, cache_path, exc)
+            continue
+        row = {
+            "mol_id": mol_id,
+            "subset": m.get("subset", ""),
+            "name": m.get("name", ""),
+            "heavy_atoms": int(m["heavy_atoms"]),
+            "size_bin": m.get("size_bin", ""),
+            **{k: data[k] for k in SASA_CSV_FIELDS[5:] if k in data},
+        }
+        results.append(row)
+
+    if not results:
+        return [], None, None, ""
+
+    target_csv = out_csv or (cfg.results_dir / "sasa_summary.csv")
+    csv_path, report_path, report_md = write_sasa_outputs(results, target_csv)
+    return results, csv_path, report_path, report_md
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compute AA vs. CG SASA from fitting pipeline trajectories.")
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--examples", action="store_true", help="Run on examples/ directory instead of work/molecules/")
@@ -281,11 +386,25 @@ def main() -> None:
     parser.add_argument("--cg-probe", type=float, default=0.14, help="Probe radius in nm for CG SASA (default: 0.14; AutoMartini uses 0.191)")
     parser.add_argument("--ndots", type=int, default=960, help="Shrake-Rupley sphere points per atom/bead (default: 960)")
     parser.add_argument("--max-frames", type=int, default=200, help="Max strided frames per trajectory (0 = all, default: 200)")
+    parser.add_argument("--merge", action="store_true", help="Merge existing per-molecule sasa.json files into summary CSV/report")
     parser.add_argument("--out-csv", type=str, default=None, help="Optional custom output CSV path")
     args = parser.parse_args()
 
     cfg: FEConfig = load_config(args.config)
-    results: list[dict[str, Any]] = []
+    out_csv = Path(args.out_csv) if args.out_csv else (cfg.results_dir / "sasa_summary.csv")
+
+    if args.merge:
+        results, csv_path, report_path, report_md = merge_cached_sasa(
+            cfg, subset=args.subset, mol_ids=args.mols, out_csv=out_csv,
+        )
+        if not results:
+            logger.warning("No cached %s files found under %s.", SASA_CACHE_NAME, cfg.molecules_dir)
+            return
+        logger.info("Merged %d molecules -> %s and %s", len(results), csv_path, report_path)
+        print("\n" + report_md)
+        return
+
+    results = []
 
     if args.examples:
         ex_dir = REPO_ROOT / "examples"
@@ -340,6 +459,13 @@ def main() -> None:
                 "size_bin": m.get("size_bin", ""),
                 **res,
             }
+            save_molecule_sasa_cache(mdir, {
+                **row,
+                "aa_probe_nm": args.aa_probe,
+                "cg_probe_nm": args.cg_probe,
+                "ndots": args.ndots,
+                "max_frames": args.max_frames,
+            })
             results.append(row)
             logger.info(
                 "[%s] AA=%.3f±%.3f nm² | CG=%.3f±%.3f nm² | diff=%+.3f nm² (%+.1f%%)",
@@ -352,18 +478,8 @@ def main() -> None:
         logger.warning("No molecules with both AA (aa_md/) and CG (cg_md/mdrun/) trajectories found.")
         return
 
-    cfg.results_dir.mkdir(parents=True, exist_ok=True)
-    out_csv = Path(args.out_csv) if args.out_csv else (cfg.results_dir / "sasa_summary.csv")
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_csv, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(results[0].keys()))
-        writer.writeheader()
-        writer.writerows(results)
-    logger.info("Wrote SASA summary -> %s", out_csv)
-
-    report_md = build_sasa_report(results)
-    report_path = out_csv.with_name("sasa_report.md")
-    report_path.write_text(report_md, encoding="utf-8")
+    csv_path, report_path, report_md = write_sasa_outputs(results, out_csv)
+    logger.info("Wrote SASA summary -> %s", csv_path)
     logger.info("Wrote SASA report -> %s", report_path)
     print("\n" + report_md)
 

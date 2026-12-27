@@ -15,7 +15,7 @@ Thermodynamic cycle (lambda=0 coupled -> lambda=1 ideal gas):
                      = dG_decouple(water) - dG_decouple(octanol)
     logP_calc        = -dG_W->O / (R * T * ln(10))
 
-Outputs (in ``<work_dir>/results/``):
+Outputs (in ``<work_dir>/``):
 - ``fe_legs.csv``      : Per-molecule, per-solvent decoupling/solvation free energies (TI/BAR/MBAR)
 - ``fe_summary.csv``   : Per-molecule dG_W->O, logP_calc (TI/BAR/MBAR), exp_logp, errors, metadata
 - ``plots/logp_parity.png``          : Predicted vs. experimental logP parity plot with metrics
@@ -25,7 +25,7 @@ Outputs (in ``<work_dir>/results/``):
 
 Usage:
     conda activate smartini
-    python free_energy/4_analyze_fe.py [--mols SMI006 ...] [--gmx-bar]
+    python metrics/4_analyze_fe.py [--mols SMI006 ...] [--gmx-bar]
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import resolve_gmx_callable
 
-from free_energy.fe_config import (
+from metrics.fe_config import (
     FEConfig,
     GAS_CONSTANT_KJ,
     _clean_mpi_env,

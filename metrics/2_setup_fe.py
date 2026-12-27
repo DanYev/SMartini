@@ -16,7 +16,7 @@ For each molecule and each solvent leg (``water``, ``octanol``):
 Usage:
     module load gromacs/2023.4-gpu
     conda activate smartini
-    python free_energy/2_setup_fe.py [--mols SMI001 SDF001] [--solvents water octanol]
+    python metrics/2_setup_fe.py [--mols SMI001 SDF001] [--solvents water octanol]
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from reforge.cli import change_directory
 
-from free_energy.fe_config import (
+from metrics.fe_config import (
     FEConfig,
     copy_martini_ff,
     group_solvated_gro,
@@ -46,7 +46,7 @@ from free_energy.fe_config import (
     run_gmx,
     write_simple_ndx,
 )
-from free_energy.mdp_templates import fe_em_mdp, fe_eq_mdp, fe_prod_mdp
+from metrics.mdp_templates import fe_em_mdp, fe_eq_mdp, fe_prod_mdp
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("fe.setup")

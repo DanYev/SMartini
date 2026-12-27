@@ -36,7 +36,7 @@ GAS_CONSTANT_KJ = 8.314462618e-3
 @dataclass
 class FEConfig:
     test_set_csv: Path = Path("datasets/test_set/test_set.csv")
-    work_dir: Path = Path("free_energy/work")
+    work_dir: Path = Path("metrics/work")
     temperature: float = 300.0
     pressure_bar: float = 1.0
     octanol_mode: str = "wet"
@@ -94,7 +94,7 @@ class FEConfig:
 
     @property
     def results_dir(self) -> Path:
-        return self.work_dir / "results"
+        return self.work_dir
 
     @property
     def octanol_box_path(self) -> Path:

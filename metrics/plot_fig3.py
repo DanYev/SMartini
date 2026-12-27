@@ -8,7 +8,7 @@ Reproduces the visual style of Figure 3A and 3B from Szczuka et al., JCTC 2026:
              ΔG_{O->W} = ΔG_solv(W) - ΔG_solv(O) = +RT ln(10) * logP_OW
              (positive for hydrophobic/lipophilic compounds, matching Figure 3B).
 
-Reads ``sasa_summary.csv`` and ``fe_summary.csv`` from ``<work_dir>/results/``
+Reads ``sasa_summary.csv`` and ``fe_summary.csv`` from ``<work_dir>/``
 and writes:
   - ``plots/fig3_sasa_fe.png``      (combined 2-panel A & B figure)
   - ``plots/fig3A_sasa.png``        (standalone Panel A)
@@ -16,7 +16,7 @@ and writes:
 
 Usage:
     mamba activate smartini
-    python free_energy/plot_fig3.py [--estimator mbar|bar|ti] [--label-outliers 5]
+    python metrics/plot_fig3.py [--estimator mbar|bar|ti] [--label-outliers 5]
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from free_energy.fe_config import load_config
+from metrics.fe_config import load_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.fig3")
@@ -209,7 +209,7 @@ def draw_panel_b_fe(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Plot Auto-MartiniM3 Figure 3 A (SASA) & B (Octanol-Water ΔG).")
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy/config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("--sasa-csv", type=str, default=None, help="Override sasa_summary.csv path")
     parser.add_argument("--fe-csv", type=str, default=None, help="Override fe_summary.csv path")
     parser.add_argument("--estimator", choices=["mbar", "bar", "ti"], default="mbar")

@@ -8,7 +8,7 @@ structures in ``<work_dir>/molecules/<MOL_ID>/``, and writes a summary table
 
 Usage:
     conda activate smartini
-    python free_energy/1_cg_molecules.py [--subset smiles_sized|sdf_random] [--mols SMI001 SDF001] [--limit N]
+    python metrics/1_cg_molecules.py [--subset smiles_sized|sdf_random] [--mols SMI001 SDF001] [--limit N]
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 from smartini.io import ensure_ligand_sdf
 
-from free_energy.fe_config import FEConfig, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import FEConfig, load_config, load_test_set, parse_itp_info
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("fe.cg")
@@ -133,7 +133,7 @@ def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) ->
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Coarse-grain test-set compounds using SMartini.")
-    parser.add_argument("--config", type=str, default=None, help="Path to free_energy config.yaml")
+    parser.add_argument("--config", type=str, default=None, help="Path to metrics config.yaml")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list (e.g. SMI001 SDF001)")
     parser.add_argument("--limit", type=int, default=None, help="Max compounds to process")

@@ -11,7 +11,7 @@
     "build",
     "datasets",
     "examples",
-    "free_energy/work",
+    "metrics/work",
     "systems",
     "tmp"
   ],

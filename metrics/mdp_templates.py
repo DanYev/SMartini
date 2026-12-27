@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from free_energy.fe_config import FEConfig
+from metrics.fe_config import FEConfig
 
 
 def _fmt_lambdas(vals: list[float]) -> str:
