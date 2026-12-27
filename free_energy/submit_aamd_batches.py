@@ -243,7 +243,7 @@ def submit_aamd_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     qos = args.qos or aamd_slurm.get("qos", cfg.slurm.get("qos", "public"))
     wall_time = args.time or aamd_slurm.get("time", "04:00:00")
     cpus = str(args.cpus or aamd_slurm.get("cpus_per_task", 2))
-    mem = args.mem or aamd_slurm.get("mem", "4G")
+    mem = args.mem or aamd_slurm.get("mem", "6G")
     gres = args.gres if args.gres is not None else aamd_slurm.get("gres", "gpu:1")
 
     logger.info(
@@ -317,7 +317,7 @@ def main() -> None:
     # SLURM overrides
     parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default: 04:00:00)")
     parser.add_argument("--cpus", type=int, default=None, help="SLURM cpus-per-task (default: 2)")
-    parser.add_argument("--mem", type=str, default=None, help="SLURM memory (default: 4G)")
+    parser.add_argument("--mem", type=str, default=None, help="SLURM memory (default: 6G)")
     parser.add_argument("--partition", type=str, default=None, help="SLURM partition (default: htc)")
     parser.add_argument("--qos", type=str, default=None, help="SLURM QoS (default: public)")
     parser.add_argument("--gres", type=str, default=None, help="SLURM gres (default: gpu:1)")

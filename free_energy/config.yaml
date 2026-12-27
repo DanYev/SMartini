@@ -73,7 +73,7 @@ slurm:
     qos: public
     time: "04:00:00"
     cpus_per_task: 2
-    mem: "4G"
+    mem: "6G"                    # Matches cluster minimum of 6000 MB per GPU
     gres: "gpu:1"                # 2 ns OpenMM AA MD on GPU
   fit:
     partition: htc
