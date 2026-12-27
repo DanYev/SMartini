@@ -19,7 +19,7 @@ python metrics/free_energy/0_prep_solvents.py
 ```
 Creates shared `metrics/solvents/water_box.gro` and equilibrated `wet_octanol_box.gro` (reused across all benchmark sets).
 
-### 1. Run AA MD + initial CG in GPU batches (`pipeline/` steps 0 → 1 → 2, 2 ns AA MD)
+### 1. Run AA MD in GPU batches (`pipeline/1_aa_md.py`, 2 ns AA MD)
 ```bash
 # Preview GPU batches of n=5 molecules
 python metrics/submit_aamd_batches.py --dry-run
@@ -28,7 +28,7 @@ python metrics/submit_aamd_batches.py --dry-run
 python metrics/submit_aamd_batches.py --skip-completed
 ```
 
-### 2. Run bonded parameter fitting in CPU batches (`pipeline/` steps 3 → 4/5 loop)
+### 2. Run CG generation & bonded parameter fitting in CPU batches (`pipeline/` steps 2 → 3 → 4 → 5/6 loop)
 ```bash
 # Preview fitting batches for molecules with completed AA MD
 python metrics/submit_fit_batches.py --dry-run --require-aamd --skip-completed

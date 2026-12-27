@@ -41,14 +41,15 @@ bash martinize_ligand.sh <MOLNAME>
 
 This runs the following scripts:
 
-- `1_gen_cg_topo.py` — Initial CG topology generation
-- `2_aa_md.py` — Atomistic reference simulation
-- `3_boltz_inv.py` — Initial bonded-parameter fit from AA data
+- `1_aa_md.py` — Atomistic reference simulation (OpenMM solvation + NPT MD)
+- `2_preprocess_ligand.py` — Ligand SDF/SMILES preprocessing and ring info summary
+- `3_gen_cg_topo.py` — Initial CG topology generation
+- `4_boltz_inv.py` — Initial bonded-parameter fit from AA data
 
 Then, the bonded parameters are updated in iterative cycles (3 by default):
 
-- `4_cg_md.py` — CG simulation with the current topology
-- `5_cgmd_upd.py` — Bonded parameter update based on CG MD
+- `5_cg_md.py` — CG simulation with the current topology
+- `6_cgmd_upd.py` — Bonded parameter update based on CG MD
 
 ## Other Martini 3 related work
 

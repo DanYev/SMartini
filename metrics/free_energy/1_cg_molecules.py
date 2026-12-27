@@ -39,7 +39,7 @@ logger = logging.getLogger("fe.cg")
 
 
 def _prepare_rdkit_mols(sdf_path: Path) -> tuple[Chem.Mol, Chem.Mol]:
-    """Load an SDF via OpenFF + RDKit, matching pipeline/1_gen_cg_topo.py."""
+    """Load an SDF via OpenFF + RDKit, matching pipeline/3_gen_cg_topo.py."""
     loaded = Molecule.from_file(str(sdf_path), allow_undefined_stereo=True)
     off_mol = loaded[0] if isinstance(loaded, list) else loaded
     raw_mol = off_mol.to_rdkit()

@@ -6,7 +6,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-# Allow `python pipeline/1_gen_cg_topo.py <MOLNAME>` in addition to SM_MOLNAME.
+# Allow `python pipeline/3_gen_cg_topo.py <MOLNAME>` in addition to SM_MOLNAME.
 if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
     os.environ.setdefault("SM_MOLNAME", sys.argv[1])
 

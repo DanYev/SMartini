@@ -1,14 +1,16 @@
 # SMartini Bonded Fitting Wasserstein Distance Report
 
-Compounds: **94** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is better)
+Compounds: **96** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is better)
 
-- **Bonds**: n=461, median=0.0284, mean=0.0294, IQR=[0.0193, 0.0386]
-- **Constraints**: n=266, median=0.1081, mean=0.1076, IQR=[0.1021, 0.1131]
-- **Angles**: n=661, median=0.0051, mean=0.0133, IQR=[0.0016, 0.0161]
-- **Dihedrals**: n=913, median=0.0180, mean=0.0480, IQR=[0.0066, 0.0563]
+- **Bonds**: n=459, median=0.0282, mean=0.0293, IQR=[0.0191, 0.0385]
+- **Constraints**: n=270, median=0.1079, mean=0.1075, IQR=[0.1021, 0.1130]
+- **Angles**: n=661, median=0.0050, mean=0.0135, IQR=[0.0016, 0.0163]
+- **Dihedrals**: n=913, median=0.0185, mean=0.0494, IQR=[0.0063, 0.0575]
 
 | ID     | Name                   | HA | Bonds (n) | Angles (n) | Dihedrals (n) | Bond W₁ | Angle W₁ | Dih W₁ |
 | ------ | ---------------------- | --: | --------: | ---------: | ------------: | ------: | -------: | -----: |
+| SMI001 | Lactonitrile           |  5 |         1 |          0 |             0 |  0.0198 |        — |      — |
+| SMI002 | Thiazole               |  5 |         0 |          0 |             0 |       — |        — |      — |
 | SMI003 | Pentane, 1-iodo-       |  6 |         2 |          1 |             0 |  0.0251 |   0.1122 |      — |
 | SMI004 | Pentanedinitrile       |  7 |         2 |          1 |             0 |  0.0215 |   0.1215 |      — |
 | SMI005 | Pyrazine, chloro-      |  7 |         1 |          0 |             0 |  0.0594 |        — |      — |
@@ -35,7 +37,7 @@ Compounds: **94** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is bet
 | SMI026 | Propanedinitrile, [[2- | 17 |         3 |          8 |            10 |  0.0212 |   0.0053 | 0.0308 |
 | SMI027 | ALLYL-(3,4,5-MEO)PHENY | 18 |         5 |         10 |            15 |  0.0264 |   0.0098 | 0.0142 |
 | SMI028 | Mepivacaine            | 18 |         8 |          7 |            10 |  0.0289 |   0.0132 | 0.0185 |
-| SMI029 | CARBAMIC ACID, [5-(4-F | 19 |         7 |          9 |            16 |  0.0337 |   0.0097 | 0.0268 |
+| SMI029 | CARBAMIC ACID, [5-(4-F | 19 |         4 |          9 |            16 |  0.0255 |   0.0109 | 0.0546 |
 | SMI030 | 3-Chloro-4-benzoyloxyp | 19 |         6 |          8 |            12 |  0.0307 |   0.0161 | 0.0400 |
 | SMI031 | PUBCHEM_12915914|5-(4- | 20 |         5 |          7 |            11 |  0.0358 |   0.0128 | 0.0327 |
 | SMI032 | Anilofos               | 21 |         6 |         12 |            12 |  0.0445 |   0.0110 | 0.0366 |
@@ -94,7 +96,7 @@ Compounds: **94** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is bet
 | SDF037 | 558                    | 17 |         4 |          6 |             8 |  0.0245 |   0.0171 | 0.0593 |
 | SDF038 | 3497                   | 10 |         1 |          2 |             2 |  0.0530 |   0.0238 | 0.0185 |
 | SDF039 | 1655                   |  8 |         4 |          2 |             2 |  0.0387 |   0.0020 | 0.0101 |
-| SDF040 | 1632                   | 28 |         6 |         13 |            19 |  0.0189 |   0.0243 | 0.0612 |
+| SDF040 | 1632                   | 28 |         6 |         13 |            19 |  0.0177 |   0.0329 | 0.1040 |
 | SDF041 | 1546                   | 15 |         2 |          5 |             8 |  0.0486 |   0.0128 | 0.0341 |
 | SDF043 | 1077                   | 14 |         1 |          6 |            12 |  0.0205 |   0.0402 | 0.0907 |
 | SDF045 | 2445                   | 19 |         6 |         11 |            16 |  0.0330 |   0.0073 | 0.0192 |

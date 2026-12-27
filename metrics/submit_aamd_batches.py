@@ -1,18 +1,15 @@
 #!/usr/bin/env python
-"""Batch SLURM submission & execution for SMartini AA MD (pipeline steps 0 -> 1 -> 2).
+"""Batch SLURM submission & execution for SMartini AA MD (pipeline step 1).
 
 Splits compounds from ``datasets/test_set/test_set.csv`` into batches of ``n``
 molecules (default ``n=5``) and submits one GPU SLURM job per batch via
 ``reforge.cli.dojob`` / ``sbatch`` (using ``metrics/run_fe_job.sh``).
 
-For each molecule in a batch, executes the SMartini ``pipeline/`` scripts
-(similar to ``martinize_ligand.sh``) with 2 ns GPU AA MD by default:
-  0. ``pipeline/0_preprocess_ligand.py``  (OpenFF + OpenMM solvated AA system)
-  1. ``pipeline/1_gen_cg_topo.py``        (initial CG mapping & ``<MOL>_initial.itp``)
-  2. ``pipeline/2_aa_md.py``              (2 ns AA MD on GPU + aligned ``aa_md/samples.xtc``)
+For each molecule in a batch, executes SMartini ``pipeline/1_aa_md.py``
+(OpenFF/OpenMM solvation + 2 ns GPU AA MD + aligned ``aa_md/samples.xtc``).
 
 Outputs live in ``<work_dir>/molecules/<MOL_ID>/`` so ``submit_fit_batches.py``
-and ``submit_fe_batches.py`` consume them directly.
+(steps 2 -> 3 -> 4 -> 5/6 loop) and ``submit_fe_batches.py`` consume them directly.
 
 Usage:
     # Preview GPU AA-MD batches without submitting
@@ -71,8 +68,6 @@ def _is_aamd_completed(mol_id: str, cfg: FEConfig) -> bool:
     return (
         (mol_dir / "aa_md" / "samples.xtc").exists()
         and (mol_dir / "aa_md" / "topology.pdb").exists()
-        and (mol_dir / f"{mol_id}_initial.itp").exists()
-        and (mol_dir / f"{mol_id}.map").exists()
     )
 
 
@@ -186,12 +181,8 @@ def run_aamd_batch_worker(
         current_step = "aamd_prep"
         try:
             mol_dir = _prepare_mol_inputs(row, cfg, force=force)
-            current_step = "aamd_preprocess"
-            _run_pipeline_step("0_preprocess_ligand.py", mol_id, base_cfg_path)
-            current_step = "aamd_cg_topo"
-            _run_pipeline_step("1_gen_cg_topo.py", mol_id, base_cfg_path)
             current_step = "aamd_md"
-            _run_pipeline_step("2_aa_md.py", mol_id, base_cfg_path)
+            _run_pipeline_step("1_aa_md.py", mol_id, base_cfg_path)
 
             marker = {
                 "mol_id": mol_id,
@@ -203,7 +194,7 @@ def run_aamd_batch_worker(
             (mol_dir / "aamd_done.json").write_text(json.dumps(marker, indent=2), encoding="utf-8")
             clear_failure(cfg, mol_id, step_prefix="aamd")
             succeeded.append(mol_id)
-            logger.info("[%s] AA MD (%.2f ns) + initial CG completed.", mol_id, aa_ns)
+            logger.info("[%s] AA MD (%.2f ns) completed.", mol_id, aa_ns)
         except (Exception, SystemExit) as exc:
             err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
             logger.error("[%s] Failed at %s: %s", mol_id, current_step, err_msg)
@@ -315,7 +306,7 @@ def submit_aamd_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Submit SMartini AA-MD pipeline jobs (steps 0->1->2, 2 ns on GPUs) in batches (default n=5)."
+        description="Submit SMartini AA-MD pipeline jobs (step 1: 1_aa_md.py, 2 ns on GPUs) in batches (default n=5)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=5, help="Molecules per SLURM job (default: 5)")

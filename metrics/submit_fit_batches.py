@@ -1,15 +1,17 @@
 #!/usr/bin/env python
-"""Batch SLURM submission & execution for SMartini bonded fitting (pipeline steps 3 -> 4/5 loop).
+"""Batch SLURM submission & execution for SMartini CG generation & bonded fitting (pipeline steps 2 -> 3 -> 4 -> 5/6 loop).
 
 Runs the remainder of the SMartini ``pipeline/`` (matching ``martinize_ligand.sh``)
 for molecules whose AA MD (``submit_aamd_batches.py``) has finished, splitting
-them into batches of ``n`` molecules (default ``n=5``) via ``reforge.cli.dojob`` / ``sbatch``.
+them into batches of ``n`` molecules (default ``n=3``) via ``reforge.cli.dojob`` / ``sbatch``.
 
 For each molecule in a batch:
-  3. ``pipeline/3_boltz_inv.py [plot]``            (initial Boltzmann inversion -> ``<MOL>.itp``)
-  4-5. Repeat ``nruns`` times (default 3):
-       - ``pipeline/4_cg_md.py nsteps <cg_nsteps>`` (default 200000 steps = 2 ns CG MD)
-       - ``pipeline/5_cgmd_upd.py [plot]``          (update bonded params from CG vs AA mismatch)
+  2. ``pipeline/2_preprocess_ligand.py``            (SDF/SMILES prep & ``info.txt``)
+  3. ``pipeline/3_gen_cg_topo.py``                  (initial CG mapping & ``<MOL>_initial.itp``)
+  4. ``pipeline/4_boltz_inv.py [plot]``             (initial Boltzmann inversion -> ``<MOL>.itp``)
+  5-6. Repeat ``nruns`` times (default 3):
+       - ``pipeline/5_cg_md.py nsteps <cg_nsteps>`` (default 300000 steps CG MD)
+       - ``pipeline/6_cgmd_upd.py [plot]``          (update bonded params from CG vs AA mismatch)
 
 Single-bead molecules (0 bonds/angles/dihedrals) have no bonded terms to fit;
 their ``<MOL>_initial.itp`` is copied directly to ``<MOL>.itp``.
@@ -73,8 +75,6 @@ def _has_aamd(mol_id: str, cfg: FEConfig) -> bool:
     return (
         (mol_dir / "aa_md" / "samples.xtc").exists()
         and (mol_dir / "aa_md" / "topology.pdb").exists()
-        and (mol_dir / f"{mol_id}_initial.itp").exists()
-        and (mol_dir / f"{mol_id}.map").exists()
     )
 
 
@@ -158,8 +158,15 @@ def run_fit_batch_worker(
             failed.append((mol_id, msg))
             continue
 
-        current_step = "fit_init"
+        current_step = "fit_preprocess"
         try:
+            # Step 2: Ligand preprocessing & chemical/ring info
+            _run_pipeline_step("2_preprocess_ligand.py", mol_id, base_cfg_path, ntomp=ntomp)
+
+            # Step 3: Initial CG mapping & topology generation
+            current_step = "fit_cg_topo"
+            _run_pipeline_step("3_gen_cg_topo.py", mol_id, base_cfg_path, ntomp=ntomp)
+
             init_itp = mol_dir / f"{mol_id}_initial.itp"
             itp_info = parse_itp_info(init_itp)
             n_beads = int(itp_info["n_beads"])
@@ -172,22 +179,22 @@ def run_fit_batch_worker(
                 if force:
                     (mol_dir / "internal_coords.pkl").unlink(missing_ok=True)
 
-                # Step 3: Initial Boltzmann inversion from AA trajectory
+                # Step 4: Initial Boltzmann inversion from AA trajectory
                 current_step = "fit_boltz_inv"
-                step3_args = ["plot"] if make_plots else []
-                _run_pipeline_step("3_boltz_inv.py", mol_id, base_cfg_path, extra_args=step3_args, ntomp=ntomp)
+                step4_args = ["plot"] if make_plots else []
+                _run_pipeline_step("4_boltz_inv.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
 
-                # Steps 4 & 5: Iterative CG MD refinement loop (matches martinize_ligand.sh)
+                # Steps 5 & 6: Iterative CG MD refinement loop (matches martinize_ligand.sh)
                 for cycle in range(1, nruns + 1):
                     logger.info("[%s] CG MD refinement cycle %d/%d", mol_id, cycle, nruns)
                     current_step = f"fit_cg_md_c{cycle}"
-                    step4_args = ["nsteps", str(cg_nsteps)]
+                    step5_args = ["nsteps", str(cg_nsteps)]
                     if cycle == 1 and first_dt > 0:
-                        step4_args.extend(["dt", f"{first_dt:.4f}"])
+                        step5_args.extend(["dt", f"{first_dt:.4f}"])
                     if cycle > 1 and (mol_dir / "cg_md" / "system.gro").exists():
-                        step4_args.append("md")
+                        step5_args.append("md")
                     try:
-                        _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=step4_args, ntomp=ntomp)
+                        _run_pipeline_step("5_cg_md.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
                     except sp.CalledProcessError:
                         if cycle > 1 and first_dt > 0:
                             logger.warning(
@@ -197,12 +204,12 @@ def run_fit_batch_worker(
                             retry_args = ["nsteps", str(cg_nsteps), "dt", f"{first_dt:.4f}"]
                             if (mol_dir / "cg_md" / "system.gro").exists():
                                 retry_args.append("md")
-                            _run_pipeline_step("4_cg_md.py", mol_id, base_cfg_path, extra_args=retry_args, ntomp=ntomp)
+                            _run_pipeline_step("5_cg_md.py", mol_id, base_cfg_path, extra_args=retry_args, ntomp=ntomp)
                         else:
                             raise
                     current_step = f"fit_cgmd_upd_c{cycle}"
-                    step5_args = ["plot"] if make_plots else []
-                    _run_pipeline_step("5_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step5_args, ntomp=ntomp)
+                    step6_args = ["plot"] if make_plots else []
+                    _run_pipeline_step("6_cgmd_upd.py", mol_id, base_cfg_path, extra_args=step6_args, ntomp=ntomp)
 
             wass_summary: dict[str, Any] | None = None
             if n_beads > 1:
@@ -363,7 +370,7 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Submit SMartini bonded-fitting pipeline jobs (steps 3 -> 4/5 loop) in batches (default n=3)."
+        description="Submit SMartini CG generation & bonded-fitting pipeline jobs (steps 2 -> 3 -> 4 -> 5/6 loop) in batches (default n=3)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")

@@ -1,6 +1,6 @@
 """Shared fixtures for the SMartini test suite.
 
-The CG topology pipeline (``1_gen_cg_topo.py``) is configured through
+The CG topology pipeline (``3_gen_cg_topo.py``) is configured through
 environment variables, so each reference molecule is run once per session as
 an isolated subprocess.  All generated files are kept under ``tests/output``
 (never written back into ``tests/refs``).
@@ -59,7 +59,7 @@ def run_pipeline(base_config: Path):
             shutil.rmtree(out_dir)
         out_dir.mkdir(parents=True)
 
-        # 1_gen_cg_topo.py expects <systems_dir>/<molname>/<molname>.sdf, but
+        # 3_gen_cg_topo.py expects <systems_dir>/<molname>/<molname>.sdf, but
         # it can generate that file from a `smiles` entry in config.yml.
         sdf = ref_dir / f"{molname}.sdf"
         if sdf.is_file():
@@ -92,7 +92,7 @@ def run_pipeline(base_config: Path):
         )
         if completed.returncode != 0:
             raise AssertionError(
-                f"1_gen_cg_topo.py failed for {molname} "
+                f"3_gen_cg_topo.py failed for {molname} "
                 f"(exit {completed.returncode}).\n"
                 f"--- stdout ---\n{completed.stdout}\n"
                 f"--- stderr ---\n{completed.stderr}"
@@ -101,7 +101,7 @@ def run_pipeline(base_config: Path):
         generated_itp = out_dir / f"{molname}_initial.itp"
         if not generated_itp.is_file():
             raise AssertionError(
-                f"1_gen_cg_topo.py did not write {generated_itp}.\n"
+                f"3_gen_cg_topo.py did not write {generated_itp}.\n"
                 f"--- stdout ---\n{completed.stdout}\n"
                 f"--- stderr ---\n{completed.stderr}"
             )

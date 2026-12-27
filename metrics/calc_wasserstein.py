@@ -9,7 +9,7 @@ Matches the normalised 1D Earth Mover's (Wasserstein) distance in
                          ``[-180, 180]``, then ``W_1(AA, CG) / 180.0``
 
 Reads from ``<work_dir>/molecules/<MOL_ID>/``:
-  - ``internal_coords.pkl`` (AA internal coordinates saved by ``3_boltz_inv.py``)
+  - ``internal_coords.pkl`` (AA internal coordinates saved by ``4_boltz_inv.py``)
   - ``<MOL_ID>.itp`` (fitted CG topology)
   - ``cg_md/mdrun/topology.pdb`` + ``cg_md/mdrun/samples.xtc``
 

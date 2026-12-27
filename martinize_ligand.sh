@@ -10,7 +10,7 @@
 #SBATCH -o slurm_jobs/output.%A.out
 #SBATCH -e slurm_jobs/error.%A.err
 
-# Run full ligand pipeline (scripts 1->5) for one molecule name.
+# Run full ligand pipeline (scripts 1->6) for one molecule name.
 #
 # Expected inputs by default (from config.py):
 # - Required SDF: <systems_dir>/<MOLNAME>/<MOLNAME>.sdf
@@ -44,14 +44,14 @@ echo "  SM_CONFIG_YML: ${SM_CONFIG_YML:-}" >&2
 nsteps=200000
 nruns=3
 
-# python pipeline/0_preprocess_ligand.py
-# python pipeline/1_gen_cg_topo.py
-# python pipeline/2_aa_md.py
-# python pipeline/3_boltz_inv.py plot
+# python pipeline/1_aa_md.py
+# python pipeline/2_preprocess_ligand.py
+# python pipeline/3_gen_cg_topo.py
+# python pipeline/4_boltz_inv.py plot
 for i in $(seq 1 $nruns); do
 	echo "Running CG MD simulation run $i of $nruns" >&2
-	python pipeline/4_cg_md.py nsteps $nsteps # 10000 steps for 100 ps 100 samples
-	python pipeline/5_cgmd_upd.py plot
+	python pipeline/5_cg_md.py nsteps $nsteps # 10000 steps for 100 ps 100 samples
+	python pipeline/6_cgmd_upd.py plot
 done
 
 
