@@ -6,9 +6,12 @@
 # set_csv: datasets/test_set/test_set.csv
 set_csv: datasets/mad/mad.csv
 
-# Working directory for solvents, CG topologies, FE runs, and analysis outputs
+# Working directory for CG topologies, FE runs, and analysis outputs (per benchmark set)
 # work_dir: metrics/work
 work_dir: metrics/mad
+
+# Shared equilibrated solvent boxes (reused across all benchmark sets)
+solvents_dir: metrics/solvents
 
 # Thermodynamic conditions
 temperature: 300.0               # K (Martini 3 standard)

@@ -40,6 +40,7 @@ GAS_CONSTANT_KJ = 8.314462618e-3
 class FEConfig:
     set_csv: Path = Path("datasets/test_set/test_set.csv")
     work_dir: Path = Path("metrics/work")
+    solvents_dir: Path = Path("metrics/solvents")
     temperature: float = 300.0
     pressure_bar: float = 1.0
     octanol_mode: str = "wet"
@@ -87,10 +88,6 @@ class FEConfig:
     )
 
     @property
-    def solvents_dir(self) -> Path:
-        return self.work_dir / "solvents"
-
-    @property
     def molecules_dir(self) -> Path:
         return self.work_dir / "molecules"
 
@@ -127,6 +124,7 @@ def load_config(config_path: Optional[str | Path] = None) -> FEConfig:
             setattr(cfg, k, v)
     cfg.set_csv = _resolve_repo_path(cfg.set_csv)
     cfg.work_dir = _resolve_repo_path(cfg.work_dir)
+    cfg.solvents_dir = _resolve_repo_path(cfg.solvents_dir)
     return cfg
 
 

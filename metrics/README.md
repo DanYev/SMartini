@@ -17,7 +17,7 @@ All settings (lambda schedule, simulation lengths, wet vs. dry octanol, SLURM op
 ```bash
 python metrics/free_energy/0_prep_solvents.py
 ```
-Creates `metrics/work/solvents/water_box.gro` and equilibrated `wet_octanol_box.gro`.
+Creates shared `metrics/solvents/water_box.gro` and equilibrated `wet_octanol_box.gro` (reused across all benchmark sets).
 
 ### 1. Run AA MD + initial CG in GPU batches (`pipeline/` steps 0 → 1 → 2, 2 ns AA MD)
 ```bash

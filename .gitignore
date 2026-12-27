@@ -86,6 +86,7 @@ slurm*.err
 
 # ---- Metrics / free energy simulations (ignore scratch, failed.csv & long CSVs; keep final summary stats & plots) ----
 free_energy/work/*
+metrics/solvents/
 metrics/work/*
 metrics/mad/*
 !metrics/work/*_summary.csv
