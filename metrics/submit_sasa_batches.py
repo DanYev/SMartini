@@ -78,7 +78,7 @@ def run_sasa_batch_worker(
     force: bool = False,
     merge: bool = True,
 ) -> None:
-    manifest = {m["mol_id"]: m for m in load_test_set(cfg.test_set_csv)}
+    manifest = {m["mol_id"]: m for m in load_test_set(cfg.set_csv)}
     succeeded: list[str] = []
     skipped: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -170,13 +170,13 @@ def run_sasa_batch_worker(
 
 def submit_sasa_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     rows = load_test_set(
-        cfg.test_set_csv,
+        cfg.set_csv,
         subset=args.subset,
         mol_ids=args.mols,
         limit=args.limit,
     )
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]

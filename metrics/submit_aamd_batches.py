@@ -119,7 +119,7 @@ def _prepare_mol_inputs(row: dict[str, str], cfg: FEConfig, force: bool = False)
     if input_type == "sdf" and row.get("sdf_path"):
         src_sdf = Path(row["sdf_path"])
         if not src_sdf.is_absolute():
-            src_sdf = (cfg.test_set_csv.parent / src_sdf).resolve()
+            src_sdf = (cfg.set_csv.parent / src_sdf).resolve()
         if not src_sdf.exists():
             raise FileNotFoundError(f"SDF not found for {mol_id}: {src_sdf}")
         if force or not target_sdf.exists():
@@ -160,7 +160,7 @@ def run_aamd_batch_worker(
     aa_trj_nout: int,
     force: bool = False,
 ) -> None:
-    rows_by_id = {r["mol_id"]: r for r in load_test_set(cfg.test_set_csv)}
+    rows_by_id = {r["mol_id"]: r for r in load_test_set(cfg.set_csv)}
     base_cfg_path = _write_pipeline_base_config(cfg, aa_ns, aa_timestep_fs, aa_trj_nout)
 
     succeeded: list[str] = []
@@ -174,7 +174,7 @@ def run_aamd_batch_worker(
     for mol_id in mol_ids:
         row = rows_by_id.get(mol_id)
         if row is None:
-            logger.error("[%s] Not found in %s", mol_id, cfg.test_set_csv)
+            logger.error("[%s] Not found in %s", mol_id, cfg.set_csv)
             failed.append((mol_id, "not in manifest"))
             continue
 
@@ -225,13 +225,13 @@ def run_aamd_batch_worker(
 
 def submit_aamd_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     rows = load_test_set(
-        cfg.test_set_csv,
+        cfg.set_csv,
         subset=args.subset,
         mol_ids=args.mols,
         limit=args.limit,
     )
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]

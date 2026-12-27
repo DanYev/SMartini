@@ -95,7 +95,7 @@ def run_batch_worker(
     force: bool = False,
 ) -> None:
     """Execute requested pipeline stages for a batch of molecules inside a job."""
-    rows_by_id = {r["mol_id"]: r for r in load_test_set(cfg.test_set_csv)}
+    rows_by_id = {r["mol_id"]: r for r in load_test_set(cfg.set_csv)}
 
     mod_cg = _load_step_module("1_cg_molecules.py", "fe_step1_cg") if "cg" in stages else None
     mod_setup = _load_step_module("2_setup_fe.py", "fe_step2_setup") if "setup" in stages else None
@@ -112,7 +112,7 @@ def run_batch_worker(
     for mol_id in mol_ids:
         row = rows_by_id.get(mol_id)
         if row is None:
-            logger.error("[%s] Not found in %s", mol_id, cfg.test_set_csv)
+            logger.error("[%s] Not found in %s", mol_id, cfg.set_csv)
             failed.append((mol_id, "not in manifest"))
             continue
 
@@ -178,13 +178,13 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             sys.exit(1)
 
     rows = load_test_set(
-        cfg.test_set_csv,
+        cfg.set_csv,
         subset=args.subset,
         mol_ids=args.mols,
         limit=args.limit,
     )
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]

@@ -346,7 +346,7 @@ def merge_cached_sasa(
     mol_ids: list[str] | None = None,
     out_csv: Path | None = None,
 ) -> tuple[list[dict[str, Any]], Path | None, Path | None, str]:
-    manifest = load_test_set(cfg.test_set_csv, subset=subset, mol_ids=mol_ids)
+    manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
     results: list[dict[str, Any]] = []
     for m in manifest:
         mol_id = m["mol_id"]
@@ -436,7 +436,7 @@ def main() -> None:
                 res["sasa_diff"], res["sasa_rel_err_pct"],
             )
     else:
-        manifest = load_test_set(cfg.test_set_csv, subset=args.subset, mol_ids=args.mols)
+        manifest = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols)
         for m in manifest:
             mol_id = m["mol_id"]
             mdir = cfg.molecules_dir / mol_id

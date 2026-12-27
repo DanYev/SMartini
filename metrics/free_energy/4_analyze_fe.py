@@ -820,7 +820,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    rows = load_test_set(cfg.test_set_csv, subset=args.subset, mol_ids=args.mols)
+    rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols)
 
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
     plots_dir = cfg.results_dir / "plots"

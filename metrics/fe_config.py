@@ -39,7 +39,7 @@ GAS_CONSTANT_KJ = 8.314462618e-3
 
 @dataclass
 class FEConfig:
-    test_set_csv: Path = Path("datasets/test_set/test_set.csv")
+    set_csv: Path = Path("datasets/test_set/test_set.csv")
     work_dir: Path = Path("metrics/work")
     temperature: float = 300.0
     pressure_bar: float = 1.0
@@ -121,10 +121,12 @@ def load_config(config_path: Optional[str | Path] = None) -> FEConfig:
         with open(path, "r", encoding="utf-8") as fh:
             data = yaml.safe_load(fh) or {}
         for k, v in data.items():
+            if k == "test_set_csv":
+                k = "set_csv"
             if not hasattr(cfg, k):
                 raise ValueError(f"Unknown key in {path}: {k}")
             setattr(cfg, k, v)
-    cfg.test_set_csv = _resolve_repo_path(cfg.test_set_csv)
+    cfg.set_csv = _resolve_repo_path(cfg.set_csv)
     cfg.work_dir = _resolve_repo_path(cfg.work_dir)
     return cfg
 
@@ -502,7 +504,7 @@ def _infer_disk_failure(mol_id: str, mol_dir: Path) -> dict[str, str] | None:
 
 def refresh_failed_csv(cfg: FEConfig, audit_disk: bool = False) -> tuple[list[dict[str, str]], Path]:
     """Collect per-molecule failures into ``<work_dir>/failed.csv`` atomically."""
-    manifest = load_test_set(cfg.test_set_csv)
+    manifest = load_test_set(cfg.set_csv)
     rows: list[dict[str, str]] = []
 
     for m in manifest:

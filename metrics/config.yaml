@@ -3,7 +3,7 @@
 # =============================================================================
 
 # Input manifest (relative to repo root or absolute path)
-test_set_csv: datasets/test_set/test_set.csv
+set_csv: datasets/test_set/test_set.csv
 
 # Working directory for solvents, CG topologies, FE runs, and analysis outputs
 work_dir: metrics/work

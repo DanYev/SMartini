@@ -219,13 +219,13 @@ def run_fit_batch_worker(
 
 def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     rows = load_test_set(
-        cfg.test_set_csv,
+        cfg.set_csv,
         subset=args.subset,
         mol_ids=args.mols,
         limit=args.limit,
     )
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]

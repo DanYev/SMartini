@@ -75,7 +75,7 @@ def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) ->
     if input_type == "sdf" and row.get("sdf_path"):
         src_sdf = Path(row["sdf_path"])
         if not src_sdf.is_absolute():
-            src_sdf = (cfg.test_set_csv.parent / src_sdf).resolve()
+            src_sdf = (cfg.set_csv.parent / src_sdf).resolve()
         if not src_sdf.exists():
             raise FileNotFoundError(f"SDF not found for {mol_id}: {src_sdf}")
         shutil.copy2(src_sdf, target_sdf)
@@ -140,9 +140,9 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    rows = load_test_set(cfg.test_set_csv, subset=args.subset, mol_ids=args.mols, limit=args.limit)
+    rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols, limit=args.limit)
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     results: list[dict[str, Any]] = []

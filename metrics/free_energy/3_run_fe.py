@@ -204,9 +204,9 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    rows = load_test_set(cfg.test_set_csv, subset=args.subset, mol_ids=args.mols, limit=args.limit)
+    rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols, limit=args.limit)
     if not rows:
-        logger.error("No compounds matched selection in %s", cfg.test_set_csv)
+        logger.error("No compounds matched selection in %s", cfg.set_csv)
         sys.exit(1)
 
     for row in rows:
