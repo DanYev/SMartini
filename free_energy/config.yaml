@@ -63,8 +63,8 @@ mdrun_extra_args: "-nb cpu"      # Small ~400-bead CG boxes are typically fastes
 slurm:
   partition: htc
   qos: public
-  time: "04:00:00"               # Single-molecule job wall time
-  batch_time: "12:00:00"         # Default wall time for batches of n=5 molecules
+  time: "04:00:00"               # Single-molecule job wall time (htc max is 04:00:00)
+  batch_time: "04:00:00"         # Default wall time for batches of n=5 on htc (use -p public for >4h)
   cpus_per_task: 4
   mem: "8G"
   gres: ""                       # Set to "gpu:1" if running on GPU nodes

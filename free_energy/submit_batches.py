@@ -16,8 +16,8 @@ Usage:
     # Submit all 100 compounds in batches of 5 (20 SLURM jobs)
     python free_energy/submit_batches.py
 
-    # Custom batch size, subset, or SLURM wall time
-    python free_energy/submit_batches.py -n 5 --subset smiles_sized --time 12:00:00
+    # Custom batch size, subset, or SLURM wall time (htc max is 04:00:00; use --partition public for >4h)
+    python free_energy/submit_batches.py -n 5 --subset smiles_sized --time 04:00:00
 
     # Run locally instead of sbatch (for testing)
     python free_energy/submit_batches.py --local --mols SMI006 SDF001 -n 2
@@ -189,7 +189,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     slurm_log_dir.mkdir(parents=True, exist_ok=True)
 
     slurm_cfg = cfg.slurm
-    wall_time = args.time or slurm_cfg.get("batch_time", slurm_cfg.get("time", "12:00:00"))
+    wall_time = args.time or slurm_cfg.get("batch_time", slurm_cfg.get("time", "04:00:00"))
     cpus = str(args.cpus or slurm_cfg.get("cpus_per_task", cfg.ntomp))
     mem = args.mem or slurm_cfg.get("mem", "8G")
     partition = args.partition or slurm_cfg.get("partition", "htc")
@@ -275,7 +275,7 @@ def main() -> None:
     parser.add_argument("--ntomp", type=int, default=None, help="Override OpenMP threads per mdrun")
     parser.add_argument("--force", action="store_true", help="Re-run even if outputs exist")
     # SLURM overrides
-    parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default from config: 12:00:00)")
+    parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default from config: 04:00:00 for htc)")
     parser.add_argument("--cpus", type=int, default=None, help="SLURM cpus-per-task")
     parser.add_argument("--mem", type=str, default=None, help="SLURM memory (e.g. 8G)")
     parser.add_argument("--partition", type=str, default=None, help="SLURM partition")

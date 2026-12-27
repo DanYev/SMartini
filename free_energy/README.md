@@ -43,8 +43,8 @@ python free_energy/submit_batches.py --dry-run
 # Submit all compounds in batches of 5 (runs cg -> setup -> run per batch via reforge.cli.sbatch)
 python free_energy/submit_batches.py
 
-# Or customize batch size / subset / wall time
-python free_energy/submit_batches.py -n 5 --subset smiles_sized --skip-completed --time 12:00:00
+# Or customize batch size / subset / partition (htc max is 04:00:00; use --partition public for >4h)
+python free_energy/submit_batches.py -n 5 --subset smiles_sized --skip-completed --time 04:00:00
 
 # Single-molecule local run (after steps 1 & 2)
 python free_energy/3_run_fe.py --mode local --mols SMI006
