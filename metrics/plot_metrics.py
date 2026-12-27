@@ -11,11 +11,11 @@ bonded-parameter accuracy:
 
 Reads ``sasa_summary.csv``, ``fe_summary.csv``, and ``wasserstein_terms.csv``
 (or ``wasserstein_summary.csv`` with ``--per-molecule``) from ``<work_dir>/``
-and writes to ``<work_dir>/plots/``:
-  - ``metrics_overview.png``      (combined 3-panel A, B, C figure)
-  - ``metrics_A_sasa.png``        (standalone Panel A)
-  - ``metrics_B_fe_octanol.png``  (standalone Panel B)
-  - ``metrics_C_wasserstein.png`` (standalone Panel C)
+and writes:
+  - ``<work_dir>/metrics_overview.png``      (combined 3-panel A, B, C figure)
+  - ``<work_dir>/plots/metrics_A_sasa.png``        (standalone Panel A)
+  - ``<work_dir>/plots/metrics_B_fe_octanol.png``  (standalone Panel B)
+  - ``<work_dir>/plots/metrics_C_wasserstein.png`` (standalone Panel C)
 
 Usage:
     mamba activate smartini
@@ -383,7 +383,11 @@ def main() -> None:
     ax_c.text(-0.15, 1.04, "C", transform=ax_c.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
 
     fig.tight_layout(w_pad=2.4)
-    out_combined = plots_dir / "metrics_overview.png"
+    out_combined = (
+        plots_dir.parent / "metrics_overview.png"
+        if plots_dir.name == "plots"
+        else plots_dir / "metrics_overview.png"
+    )
     fig.savefig(out_combined, bbox_inches="tight")
     plt.close(fig)
     logger.info("Wrote combined 3-panel metrics overview -> %s", out_combined)

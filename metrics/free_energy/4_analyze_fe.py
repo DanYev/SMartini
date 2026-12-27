@@ -725,7 +725,7 @@ def build_report_markdown(summary_rows: list[dict[str, Any]], sort_by: str = "mo
         "",
         "## Plots",
         "",
-        "- `plots/metrics_overview.png` — SASA (A), Octanol–Water ΔG (B), and Bonded Wasserstein (C) via `plot_metrics.py`",
+        "- `metrics_overview.png` — SASA (A), Octanol–Water ΔG (B), and Bonded Wasserstein (C) via `plot_metrics.py`",
         "- `plots/fe_octanol_parity.png` — Predicted vs. Experimental Octanol–Water ΔG (kJ/mol)",
         "- `plots/error_by_size.png` — Signed ΔG error vs. heavy atoms and CG beads",
         "",

@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: DXLA
-ATOM      1 P01  DXL A   1      -0.383   0.407   0.894  1.00  0.00            
-ATOM      2 N02  DXL A   1       1.508   0.476   0.363  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END

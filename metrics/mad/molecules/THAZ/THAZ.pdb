@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: THAZ
-ATOM      1 N01  THA A   1       0.384   1.526   1.158  1.00  0.00            
-ATOM      2 C02  THA A   1       1.360   0.094   0.354  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END

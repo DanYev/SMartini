@@ -84,17 +84,17 @@ slurm*.err
 **/aa_md*/
 **/cg_md*/
 
-# ---- Metrics / free energy simulations (ignore scratch, failed.csv & long CSVs; keep final summary stats & plots) ----
+# ---- Metrics / free energy simulations (ignore scratch, molecules, failed.csv & plots; keep summary stats & metrics_overview.png) ----
 metrics/solvents/
 metrics/*/*
+metrics/*/molecules/
+metrics/*/plots/
 !metrics/free_energy/*
 metrics/free_energy/__pycache__/
 metrics/free_energy/*.py[cod]
 !metrics/*/*_summary.csv
 !metrics/*/*_report.md
-!metrics/*/plots/
-metrics/*/plots/*
-!metrics/*/plots/*.png
+!metrics/*/metrics_overview.png
 metrics/*/cg_summary.csv
 **/failed.csv
 **/fe_legs.csv

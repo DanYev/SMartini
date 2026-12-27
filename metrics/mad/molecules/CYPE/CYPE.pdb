@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: CYPE
-ATOM      1 C01  CYP A   1       0.327   1.059   1.577  1.00  0.00            
-ATOM      2 C02  CYP A   1       0.531   0.450  -0.589  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END

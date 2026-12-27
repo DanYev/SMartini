@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: THIO
-ATOM      1 C01  THI A   1      -0.619   0.388   0.995  1.00  0.00            
-ATOM      2 C02  THI A   1       1.703   0.728   0.044  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END

@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: FURA
-ATOM      1 C01  FUR A   1      -0.614   0.527   0.700  1.00  0.00            
-ATOM      2 N02  FUR A   1       1.699   0.618   0.280  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END

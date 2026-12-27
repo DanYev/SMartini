@@ -78,7 +78,7 @@ Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc
 ```bash
 python metrics/plot_metrics.py
 ```
-Writes `metrics_overview.png` (combined 3-panel A/B/C figure), `metrics_A_sasa.png`, `metrics_B_fe_octanol.png`, and `metrics_C_wasserstein.png` to `metrics/work/plots/`.
+Writes `metrics_overview.png` (combined 3-panel A/B/C figure) to `<work_dir>/`, and standalone panels (`metrics_A_sasa.png`, `metrics_B_fe_octanol.png`, `metrics_C_wasserstein.png`) to `<work_dir>/plots/`.
 
 ### 7. Track failed molecules (`metrics/work/failed.csv`)
 All batch runners automatically record failures to `<MOL_ID>/failed.json` and refresh `metrics/work/failed.csv`. To also audit silent SLURM timeouts/OOMs across all molecules on disk:

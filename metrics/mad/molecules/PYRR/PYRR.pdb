@@ -1,8 +1,0 @@
-REMARK   Generated from smartini
-REMARK   Molecule: PYRR
-ATOM      1 C01  PYR A   1       0.545   0.371   1.845  1.00  0.00            
-ATOM      2 N02  PYR A   1       0.958   0.692  -0.377  1.00  0.00            
-TER
-CONECT    1    2
-CONECT    2    1
-END
