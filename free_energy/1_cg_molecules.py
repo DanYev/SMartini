@@ -21,6 +21,7 @@ import shutil
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -40,7 +41,8 @@ logger = logging.getLogger("fe.cg")
 
 def _prepare_rdkit_mols(sdf_path: Path) -> tuple[Chem.Mol, Chem.Mol]:
     """Load an SDF via OpenFF + RDKit, matching pipeline/1_gen_cg_topo.py."""
-    off_mol = Molecule.from_file(str(sdf_path), allow_undefined_stereo=True)
+    loaded = Molecule.from_file(str(sdf_path), allow_undefined_stereo=True)
+    off_mol = loaded[0] if isinstance(loaded, list) else loaded
     raw_mol = off_mol.to_rdkit()
     molecule = Chem.Mol(raw_mol)
     Chem.SanitizeMol(molecule)
@@ -53,7 +55,7 @@ def _prepare_rdkit_mols(sdf_path: Path) -> tuple[Chem.Mol, Chem.Mol]:
     return molecule, raw_mol
 
 
-def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) -> dict[str, object]:
+def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) -> dict[str, Any]:
     mol_id = row["mol_id"]
     mol_dir = cfg.molecules_dir / mol_id
     mol_dir.mkdir(parents=True, exist_ok=True)
@@ -144,7 +146,7 @@ def main() -> None:
         logger.error("No compounds matched selection in %s", cfg.test_set_csv)
         sys.exit(1)
 
-    results: list[dict[str, object]] = []
+    results: list[dict[str, Any]] = []
     n_ok = 0
     for row in rows:
         mol_id = row["mol_id"]

@@ -44,7 +44,7 @@ class FEConfig:
     wet_octanol_n_w: int = 26
     dry_octanol_n_oco: int = 300
     solvent_init_box_nm: float = 4.5
-    solvent_eq_nsteps: int = 50000
+    solvent_eq_nsteps: int = 10000
     min_box_nm: float = 3.6
     solute_pad_nm: float = 1.5
     solvate_radius_nm: float = 0.21
@@ -308,19 +308,19 @@ def group_solvated_gro(
 
     # Group solvent atoms into individual residues by (resnr, resname) transitions
     residues: list[tuple[str, list[dict[str, Any]]]] = []
-    cur_key = None
+    cur_key: tuple[int, str] | None = None
     cur_group: list[dict[str, Any]] = []
     for a in solvent_atoms:
-        key = (a["resnr"], a["resname"])
+        key = (int(a["resnr"]), str(a["resname"]))
         if key != cur_key:
-            if cur_group:
-                residues.append((cur_key[1], cur_group))  # type: ignore[index]
+            if cur_group and cur_key is not None:
+                residues.append((cur_key[1], cur_group))
             cur_key = key
             cur_group = [a]
         else:
             cur_group.append(a)
-    if cur_group:
-        residues.append((cur_key[1], cur_group))  # type: ignore[index]
+    if cur_group and cur_key is not None:
+        residues.append((cur_key[1], cur_group))
 
     by_resname: dict[str, list[list[dict[str, Any]]]] = {r: [] for r, _ in solvent_order}
     for rname, grp in residues:

@@ -122,6 +122,7 @@ def setup(sysdir, sysname):
 
     u_system = mda.Universe(str(syspdb))
     u_solute = mda.Universe(str(solupdb))
+    assert u_system.atoms is not None and u_solute.atoms is not None
     n_system = len(u_system.atoms)
     n_solute = len(u_solute.atoms)
     system_idx = list(range(1, n_system + 1))

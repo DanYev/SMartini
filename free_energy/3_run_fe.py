@@ -113,7 +113,7 @@ def run_leg_local(
                     o="eq.tpr",
                     maxwarn="2",
                 )
-                eq_kwargs = dict(mdrun_extra)
+                eq_kwargs: dict[str, object] = dict(mdrun_extra)
                 if eq_nsteps is not None:
                     eq_kwargs["nsteps"] = eq_nsteps
                 run_gmx("mdrun", deffnm="eq", ntomp=threads, **eq_kwargs)
@@ -129,7 +129,7 @@ def run_leg_local(
                 o="prod.tpr",
                 maxwarn="2",
             )
-            prod_kwargs = dict(mdrun_extra)
+            prod_kwargs: dict[str, object] = dict(mdrun_extra)
             if prod_nsteps is not None:
                 prod_kwargs["nsteps"] = prod_nsteps
             run_gmx(

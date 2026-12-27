@@ -71,7 +71,7 @@ def md_npt():
     # state = simulation.context.getState(getPositions=True, getVelocities=True)
     simulation.integrator.setStepSize(CFG.aa_timestep_fs * unit.femtoseconds)
     simulation.context.reinitialize(preserveState=True)
-    simulation.reporters = reporters
+    simulation.reporters = list(reporters)
     simulation.step(int(CFG.aa_total_steps))
     logger.info("Done!")
 

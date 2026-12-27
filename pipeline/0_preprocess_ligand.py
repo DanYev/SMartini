@@ -138,7 +138,8 @@ def process_to_ff():
     # Print chemical information (rings, formula, etc.) to screen + info.txt
     print_ligand_info(input_file, ligand_name)
 
-    ligand = Molecule.from_file(str(input_file), allow_undefined_stereo=True)
+    loaded = Molecule.from_file(str(input_file), allow_undefined_stereo=True)
+    ligand = loaded[0] if isinstance(loaded, list) else loaded
     ligand.assign_partial_charges("gasteiger")
     openff_version = "openff-2.2.1"
     smirnoff = SMIRNOFFTemplateGenerator(molecules=[ligand], forcefield=openff_version)
@@ -148,7 +149,8 @@ def process_to_ff():
     ff = ForceField(f"{openff_version}.offxml")
     interchange = Interchange.from_smirnoff(ff, ligand.to_topology(), charge_from_molecules=[ligand])
     ligand_topology = interchange.to_openmm_topology()
-    ligand_positions = interchange.positions.to_openmm()
+    assert interchange.positions is not None, "Interchange missing ligand positions"
+    ligand_positions = interchange.positions.to_openmm()  # type: ignore[attr-defined]
     model = app.Modeller(ligand_topology, ligand_positions)
     logger.info("Adding solvent and ions")
     model.addSolvent(forcefield, 

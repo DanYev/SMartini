@@ -146,7 +146,7 @@ def prepare_octanol_box(
         solvent_npt_mdp(cfg, nsteps=steps, compressibility=1.0e-4), encoding="utf-8"
     )
 
-    mdrun_kwargs = {"ntomp": cfg.ntomp}
+    mdrun_kwargs: dict[str, object] = {"ntomp": cfg.ntomp}
     extra_tokens = cfg.mdrun_extra_args.split()
     for i in range(0, len(extra_tokens), 2):
         key = extra_tokens[i].lstrip("-")

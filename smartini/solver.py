@@ -8,7 +8,7 @@ import requests
 from collections import defaultdict
 from copy import deepcopy
 from itertools import chain
-from typing import Optional
+from typing import Any, Optional
 from bs4 import BeautifulSoup
 from rdkit import Chem, RDConfig
 from rdkit.Chem import AllChem, ChemicalFeatures, rdMolDescriptors, rdchem
@@ -51,7 +51,7 @@ class CG_molecule:
 
     def __init__(self, molecule, mol_smi, molname,
         specify_beads=None, min_beads=None, max_beads=None,
-        use_vsites=True, symmetrize_rings=False, forcepred=True, raw_molecule=None,
+        use_vsites=True, symmetrize_rings: bool | list[int] | None = False, forcepred=True, raw_molecule=None,
         bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat"):
         """Initialise and immediately run the full coarse-graining workflow.
 
@@ -102,22 +102,25 @@ class CG_molecule:
         self.logp_file = os.path.join(os.path.dirname(__file__), logp_file_name)
         
         # Initialize state attributes
-        self.ha_list = None
-        self.ha_bonds = None
-        self.aa_coords = None
-        self.ring_atoms = None
-        self.ring_atoms_flat = None
-        self.is_arom = None
-        self.num_arom = None
-        self.hbond_a = None
-        self.hbond_d = None
-        self.list_bonds = None
-        self.neighbors = None
-        self.mapping = None
-        self.bead_names = []
-        self.bead_coords = []
-        self.ga_graph = None
-        self.aa_graph = None
+        self.ha_list: Any = None
+        self.ha_bonds: Any = None
+        self.aa_coords: Any = None
+        self.ring_atoms: list[list[int]] = []
+        self.ring_atoms_flat: list[int] = []
+        self.is_arom: bool = False
+        self.num_arom: int = 0
+        self.hbond_a: Any = None
+        self.hbond_d: Any = None
+        self.list_bonds: Any = None
+        self.neighbors: Any = None
+        self.mapping: Any = None
+        self.aa_mapping: list[Any] = []
+        self.max_attempts: int = 0
+        self.partitioning: dict[Any, Any] = {}
+        self.bead_names: list[Any] = []
+        self.bead_coords: list[Any] = []
+        self.ga_graph: Any = None
+        self.aa_graph: dict[str, Any] = {}
         # Initialize topology early so it can be updated throughout
         self.topology = Topology(molname=self.molname, mol_smi=self.smiles, nrexcl=2)
         self.force_map = False
@@ -888,6 +891,8 @@ def gen_molecule_smi(smi):
             errval = 1
     # Continue
     logger.debug("Adding hydrogens + embedding + UFF optimization")
+    if molecule is None:
+        raise ValueError(f"Could not parse SMILES: {smi}")
     molecule = Chem.AddHs(molecule)
     AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # type: ignore[attr-defined]  # Set Seed for random coordinate generation = 1.
     try:
@@ -906,6 +911,8 @@ def gen_molecule_sdf(sdf):
     suppl = Chem.SDMolSupplier(sdf)
     logger.debug("SDF supplier length: %d", len(suppl))
     molecule = suppl[0]
+    if molecule is None:
+        raise ValueError(f"Could not read molecule from SDF: {sdf}")
     logger.debug("Sanitizing RDKit Mol from SDF")
     Chem.SanitizeMol(molecule)
     logger.debug("Adding hydrogens + embedding + UFF optimization")

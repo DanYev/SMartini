@@ -234,15 +234,16 @@ def _bar_pair(du_f: np.ndarray, du_r: np.ndarray) -> tuple[float, float]:
         return float(lh - rh)
 
     # Initial bracket from forward/reverse EXP averages
-    f_fwd = float(-logsumexp(-du_f) + math.log(n_f))
-    f_rev = float(logsumexp(-du_r) - math.log(n_r))
+    f_fwd = float(-np.asarray(logsumexp(-du_f)) + math.log(n_f))
+    f_rev = float(np.asarray(logsumexp(-du_r)) - math.log(n_r))
     lo = min(f_fwd, f_rev) - 20.0
     hi = max(f_fwd, f_rev) + 20.0
     while _residual(lo) > 0:
         lo -= 50.0
     while _residual(hi) < 0:
         hi += 50.0
-    df = float(optimize.brentq(_residual, lo, hi, xtol=1e-10, maxiter=200))
+    root_res: Any = optimize.brentq(_residual, lo, hi, xtol=1e-10, maxiter=200)
+    df = float(root_res)
 
     # Exact Bennett (1976) variance, adjusted for autocorrelation inefficiency
     g_f = _stat_inefficiency(du_f)
@@ -335,7 +336,7 @@ def compute_mbar(parsed_states: list[dict[str, Any]], temperature: float) -> dic
 
     # Use pymbar if installed; otherwise use built-in exact MBAR solver
     try:
-        import pymbar
+        import pymbar  # type: ignore[import-not-found]
 
         mbar = pymbar.MBAR(u_kn, n_k)
         res = mbar.compute_free_energy_differences()
@@ -357,11 +358,11 @@ def compute_mbar(parsed_states: list[dict[str, Any]], temperature: float) -> dic
     def _obj_and_grad(f_free: np.ndarray) -> tuple[float, np.ndarray]:
         f = np.concatenate(([0.0], f_free))
         log_terms = (log_nk + f)[:, None] - u_kn  # (K, N)
-        log_denom = logsumexp(log_terms, axis=0)  # (N,)
+        log_denom = np.asarray(logsumexp(log_terms, axis=0), dtype=np.float64)  # (N,)
         val = float(np.sum(log_denom) - np.dot(n_k, f))
         # Gradient wrt f_k: sum_n N_k * exp(f_k - u_kn - log_denom_n) - N_k
         log_p = log_terms - log_denom[None, :]
-        grad_full = np.exp(logsumexp(log_p, axis=1)) - n_k
+        grad_full = np.exp(np.asarray(logsumexp(log_p, axis=1), dtype=np.float64)) - n_k
         return val, grad_full[1:]
 
     # Initialize from BAR pairwise sum
@@ -380,7 +381,7 @@ def compute_mbar(parsed_states: list[dict[str, Any]], temperature: float) -> dic
     # Exact asymptotic covariance matrix: Cov(f) = pinv(H) - diag(1/N_k)
     # where H = diag(N_k) - diag(N_k) (W^T W) diag(N_k) and W_{nk} = exp(f_k - u_kn) / sum_j N_j exp(f_j - u_jn)
     log_terms = (log_nk + f_hat)[:, None] - u_kn
-    log_denom = logsumexp(log_terms, axis=0)
+    log_denom = np.asarray(logsumexp(log_terms, axis=0), dtype=np.float64)
     # P_{kn} = N_k W_{nk} = exp(log_terms - log_denom) -> shape (K, N)
     p_kn = np.exp(log_terms - log_denom[None, :])
     h_mat = np.diag(n_k) - p_kn @ p_kn.T
@@ -507,9 +508,9 @@ def plot_summary_figures(summary_rows: list[dict[str, Any]], plots_dir: Path) ->
     rmse = float(np.sqrt(np.mean(diff ** 2)))
     bias = float(np.mean(diff))
     if len(exp) >= 2 and np.std(exp) > 0 and np.std(mbar) > 0:
-        r_p = float(stats.pearsonr(exp, mbar)[0])
+        r_p = float(np.asarray(stats.pearsonr(exp, mbar)[0]))
         r2 = r_p ** 2
-        rho = float(stats.spearmanr(exp, mbar)[0])
+        rho = float(np.asarray(stats.spearmanr(exp, mbar)[0]))
         stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f}\nMAE = {mae:.2f}\nBias = {bias:+.2f}\nR² = {r2:.3f}\nρ = {rho:.3f}"
     else:
         stats_txt = f"n = {len(exp)}\nRMSE = {rmse:.2f}\nMAE = {mae:.2f}\nBias = {bias:+.2f}"
@@ -581,9 +582,9 @@ def _calc_metrics(exp: np.ndarray, calc: np.ndarray) -> dict[str, float]:
     within_05 = 100.0 * float(np.mean(np.abs(diff) <= 0.5))
     within_10 = 100.0 * float(np.mean(np.abs(diff) <= 1.0))
     if n >= 2 and np.std(exp) > 0 and np.std(calc) > 0:
-        r_p = float(stats.pearsonr(exp, calc)[0])
+        r_p = float(np.asarray(stats.pearsonr(exp, calc)[0]))
         r2 = r_p ** 2
-        rho = float(stats.spearmanr(exp, calc)[0])
+        rho = float(np.asarray(stats.spearmanr(exp, calc)[0]))
     else:
         r_p = float("nan")
         r2 = float("nan")

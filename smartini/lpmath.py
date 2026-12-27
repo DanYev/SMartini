@@ -14,7 +14,7 @@ import numpy as np
 from . import ligpar_cy  # type: ignore[attr-defined]
 from MDAnalysis import Universe
 from sklearn.mixture import GaussianMixture
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 logger = logging.getLogger(__name__)
@@ -139,7 +139,7 @@ def read_cog_trajectory(in_pdb, in_xtc, mapping, start=0, stop=-2, step=1, selec
     return cg_trajectory
 
 
-def read_cg_trajectory(in_pdb, in_xtc, start=0, stop=5000, step=1,selection="all"):
+def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 5000, step: int = 1, selection: str = "all"):
     """Read CG trajectory and return positions in nm.
 
     Parameters
@@ -731,13 +731,13 @@ def _eval_type9_potential(terms, phi_deg: np.ndarray) -> np.ndarray:
     term layout: [i, j, k, l, funct=9, phi0_deg, k, mult, ...]
     """
     phi_rad = np.deg2rad(phi_deg)
-    U = np.zeros_like(phi_deg, dtype=float)
+    u_pot = np.zeros_like(phi_deg, dtype=float)
     for term in terms:
         phi0_rad = np.deg2rad(float(term[5]))
         k_term   = float(term[6])
         mult     = int(term[7])
-        U += k_term * (1.0 + np.cos(mult * phi_rad - phi0_rad))
-    return U
+        u_pot += k_term * (1.0 + np.cos(mult * phi_rad - phi0_rad))
+    return u_pot
 
 
 def _eval_type11_potential(term, phi_deg: np.ndarray) -> np.ndarray:
@@ -763,11 +763,11 @@ def _eval_type11_potential(term, phi_deg: np.ndarray) -> np.ndarray:
 def _fit_type9_to_target(
     pmf: np.ndarray,
     shift: float,
-    harmonics: list,
+    harmonics: list[int],
     weights: Optional[np.ndarray] = None,
     phi_grid: Optional[np.ndarray] = None,
     nbins: int = 360,
-) -> list:
+) -> list[Any]:
     """Fit GROMACS type-9 Fourier terms to a target potential on a phi grid.
 
     U(phi) = const + sum_n [ a_n*cos(n*phi) + b_n*sin(n*phi) ]

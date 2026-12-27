@@ -388,11 +388,11 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
             (kphi, a), density = fit_type11_dihedral(
                 data,
                 temperature=CFG.temperature,
-                bins=CFG.nbins,
+                nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
-            theta_1 = np.radians(a1)
-            theta_2 = np.radians(a2)
+            theta_1 = np.radians(90.0 if a1 is None else a1)
+            theta_2 = np.radians(90.0 if a2 is None else a2)
             # scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 5e-2)
             kphi *= 0.1
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
@@ -518,8 +518,8 @@ def boltzmann_invert_dihedrals(topo,
                 nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
-            theta_1 = np.radians(a1)
-            theta_2 = np.radians(a2)
+            theta_1 = np.radians(90.0 if a1 is None else a1)
+            theta_2 = np.radians(90.0 if a2 is None else a2)
             scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
             kphi /= scale
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
@@ -548,7 +548,7 @@ def boltzmann_invert_dihedrals(topo,
 
 def update_bonds(
     topo,
-    k_cutoff=20000,
+    k_cutoff: float = 20000.0,
 ):
     """Post-process bond terms by moving very stiff bonds to constraints.
 

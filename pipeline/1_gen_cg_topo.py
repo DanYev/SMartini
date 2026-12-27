@@ -29,7 +29,8 @@ smartini.setup_logging(level=logging.INFO)
 def gen_aa_molecule(molname, from_file=None, from_smiles=None):
     if from_file is not None:
         logger.info("Reading molecule from file: %s", from_file)
-        mol = Molecule.from_file(str(from_file), allow_undefined_stereo=True)
+        loaded = Molecule.from_file(str(from_file), allow_undefined_stereo=True)
+        mol = loaded[0] if isinstance(loaded, list) else loaded
     elif from_smiles is not None:
         logger.info("Generating molecule from SMILES: %s", from_smiles)
         mol = Molecule.from_smiles(from_smiles, allow_undefined_stereo=True)

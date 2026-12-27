@@ -20,7 +20,7 @@ import os
 import yaml
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 @dataclass()
 class SMConfig:
@@ -129,7 +129,7 @@ def _resolve_config_path(base_cfg: SMConfig) -> Path:
     return default_yaml
 
 
-def _load_overrides(path: Path) -> dict:
+def _load_overrides(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     with open(path, "r", encoding="utf-8") as stream:
@@ -139,7 +139,7 @@ def _load_overrides(path: Path) -> dict:
     return data
 
 
-def _apply_overrides(cfg: SMConfig, overrides: dict) -> SMConfig:
+def _apply_overrides(cfg: SMConfig, overrides: dict[str, Any]) -> SMConfig:
     path_fields = {"systems_dir", "", "wdir", "mol_dir", "aa_dir", "cg_dir"}
     for key, value in overrides.items():
         if not hasattr(cfg, key):

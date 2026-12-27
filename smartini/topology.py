@@ -4,6 +4,7 @@ import re
 import numpy as np
 from rdkit import Chem
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -21,50 +22,51 @@ class Topology:
     mol_smi: str = ""
     
     # Atoms data: list of dicts with keys: id, type, resnr, residue, atom, cgnr, charge, mass, smiles, atomnames, logp_origin
-    atoms: list = field(default_factory=list)
-    names: list = field(default_factory=list)
-    types: list = field(default_factory=list)
-    charges: list = field(default_factory=list)
-    bead_atomnames: list = field(default_factory=list)
-    bead_smiles: list = field(default_factory=list)
-    logp_origins: list = field(default_factory=list)
-    mapping: list = field(default_factory=list)
-    aa_mapping: list = field(default_factory=list)
+    atoms: list[dict[str, Any]] = field(default_factory=list)
+    names: list[Any] = field(default_factory=list)
+    types: list[Any] = field(default_factory=list)
+    charges: list[Any] = field(default_factory=list)
+    bead_atomnames: list[Any] = field(default_factory=list)
+    bead_smiles: list[Any] = field(default_factory=list)
+    logp_origins: list[Any] = field(default_factory=list)
+    mapping: list[Any] = field(default_factory=list)
+    aa_mapping: list[Any] = field(default_factory=list)
     # Atom-index strings per bead, consumed by the (optional) Bartender output.
-    atoms_in_smi_dict: dict = field(default_factory=dict)
+    atoms_in_smi_dict: dict[Any, Any] = field(default_factory=dict)
     
     # Bonds data: list of [i, j, funct, dist, k]
-    bonds: list = field(default_factory=list)
+    bonds: list[Any] = field(default_factory=list)
     
     # Constraints data: list of [i, j, funct, dist]
-    constraints: list = field(default_factory=list)
+    constraints: list[Any] = field(default_factory=list)
     
     # Angles data: list of [i, j, k, funct, angle, force_const]
-    angles: list = field(default_factory=list)
+    angles: list[Any] = field(default_factory=list)
     
     # Dihedrals data: list of [i, j, k, l, funct, angle, force_const, multiplicity]
-    dihedrals: list = field(default_factory=list)
+    dihedrals: list[Any] = field(default_factory=list)
     
     #Virtual sites. Stored as a dict of Gromacs virtual-site section -> list of entries.
-    virtual_sites: dict[str, list] = field(default_factory=dict)
+    virtual_sites: dict[str, list[Any]] = field(default_factory=dict)
 
     # Exclusions data: list of [i, j] pairs
-    exclusions: list = field(default_factory=list)
+    exclusions: list[Any] = field(default_factory=list)
     
     # Parsing bookkeeping: de-duplicate exclusions while reading an ITP
-    _exclusions_seen: set = field(default_factory=set, repr=False)
+    _exclusions_seen: set[Any] = field(default_factory=set, repr=False)
     
     # Rigid dihedrals (for virtual sites)
-    rigid_dihedrals: list = field(default_factory=list)
+    rigid_dihedrals: list[Any] = field(default_factory=list)
     
     # Metadata
     nrexcl: int = 2
+    nbeads: int = 0
     
     # Store context for formatting (needed by to_itp)
     num_ar: int = 0
-    ringatoms: list = field(default_factory=list)
-    cgbeads: list = field(default_factory=list)
-    ringbeads: list = field(default_factory=list)
+    ringatoms: list[Any] = field(default_factory=list)
+    cgbeads: list[Any] = field(default_factory=list)
+    ringbeads: list[Any] = field(default_factory=list)
     coords: np.ndarray = field(default_factory=lambda: np.array([]))
     
     # Build methods - update topology data
@@ -434,7 +436,7 @@ class Topology:
         self.virtual_sites["virtual_sitesn"] = self.build_vs_n()
 
     @staticmethod
-    def _init_virtual_sites_dict() -> dict[str, list]:
+    def _init_virtual_sites_dict() -> dict[str, list[Any]]:
         return {
             "virtual_sites2": [],
             "virtual_sites3": [],
@@ -483,7 +485,7 @@ class Topology:
                     anchors.append(furthest_bead)                
             return sorted(anchors)
 
-        def _make_vs3_fad_entry(site: int, i: int, j: int, k: int) -> list:
+        def _make_vs3_fad_entry(site: int, i: int, j: int, k: int) -> list[Any]:
             """Create a `virtual_sites3` funct=3 (3fad) entry.
 
             Parameters are derived from the current `coords` so that the
@@ -566,13 +568,13 @@ class Topology:
 
         return vsites
 
-    def build_vs_2(self) -> list:
+    def build_vs_2(self) -> list[Any]:
         return []
 
-    def build_vs_4(self) -> list:
+    def build_vs_4(self) -> list[Any]:
         return []
 
-    def build_vs_n(self) -> list:
+    def build_vs_n(self) -> list[Any]:
         return []
 
     def build_exclusions(self):
@@ -1252,7 +1254,7 @@ def read_itp(itp_file):
                 site = int(parts[0]) - 1
                 funct = int(parts[1])
                 atoms = [int(p) - 1 for p in parts[2:]]
-                entry: list = [site, funct, *atoms]
+                entry: list[Any] = [site, funct, *atoms]
                 if comment:
                     entry.append(comment)
                 topo.virtual_sites['virtual_sitesn'].append(entry)

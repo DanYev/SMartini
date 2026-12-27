@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import smartini
 
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Any, Dict, Tuple, Optional
 from smartini.lpmath import (
     read_cg_trajectory,
     read_cog_trajectory,
@@ -32,7 +32,11 @@ from smartini.config import CFG
 logger = logging.getLogger(__name__)
 smartini.setup_logging(level=logging.INFO)
 
-InternalCoords = Dict[Tuple[int, ...], np.ndarray]
+InternalCoords = Dict[Tuple[Any, ...], np.ndarray]
+
+
+def _circular_distance_deg(a: float, b: float) -> float:
+    return abs(float(wrap_to_180(a - b)))
 
 
 def _stats(values: np.ndarray, value_type: str) -> Tuple[float, float]:
@@ -197,6 +201,9 @@ def update_bonds(topo, aa_internal: InternalCoords, cg_internal: InternalCoords)
         key = (i, j, "constraint")
         aa_vals = aa_internal.get(key)
         cg_vals = cg_internal.get(key)
+        if aa_vals is None or cg_vals is None:
+            new_constraints.append(constraint)
+            continue
 
         mu_aa, _ = _stats(aa_vals, "constraint")
         mu_cg, _ = _stats(cg_vals, "constraint")
@@ -430,6 +437,7 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         component_specs = (
             (pmf, shift_aa, weights_aa),
         )
+        component_terms: list[list[Any]] = []
         for pmf_component, shift_component, weights_component in component_specs:
             component_fit = _fit_type9_to_target(
                 pmf_component,
