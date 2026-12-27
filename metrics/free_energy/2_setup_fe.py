@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -63,6 +64,124 @@ def _resolve_solute_files(mol_dir: Path, mol_id: str) -> tuple[Path, Path]:
             "Run 1_cg_molecules.py first."
         )
     return itp_path, pdb_path
+
+
+def _has_unsupported_fe_bonded(itp_path: Path) -> bool:
+    """Return True if an ITP contains GROMACS FE-unsupported angle funct=10 or dihedral funct=11."""
+    if not itp_path.exists():
+        return False
+    sec = ""
+    for line in itp_path.read_text(encoding="utf-8").splitlines():
+        code = line.split(";", 1)[0].strip()
+        if not code or code.startswith("#"):
+            continue
+        if code.startswith("[") and code.endswith("]"):
+            sec = code[1:-1].strip().lower()
+            continue
+        parts = code.split()
+        if sec == "angles" and len(parts) >= 4 and parts[3] == "10":
+            return True
+        if sec == "dihedrals" and len(parts) >= 5 and parts[4] == "11":
+            return True
+    return False
+
+
+def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
+    """Copy solute ITP for GROMACS FE, converting unsupported funct=10/11 bonded types.
+
+    GROMACS ``couple-moltype`` free-energy calculations abort on ``F_RESTRANGLES``
+    (angle funct=10) and ``F_CBTDIHS`` (dihedral funct=11) even with
+    ``couple-intramol = no``. This preserves the original fitted ITP on disk and
+    writes a FE-compatible copy in ``fe/<solvent>/topol/``:
+
+    - Angle funct=10 (ReB: 0.5*k*(cos(t)-cos(t0))^2/sin^2(t)) ->
+      funct=2 (G96: 0.5*(k/sin^2(t0))*(cos(t)-cos(t0))^2) for t0 in [15, 165] deg,
+      or funct=1 (harmonic: 0.5*k*(t-t0)^2) for near-linear angles.
+    - Dihedral funct=11 (CBT: k*sin^3(t1)*sin^3(t2)*sum_{n=0}^4 a_n cos^n(phi)) ->
+      funct=3 (Ryckaert-Bellemans: sum_{n=0}^5 C_n (-cos(phi))^n) with
+      C_n = (-1)^n * k * sin^3(t1_0) * sin^3(t2_0) * a_n (n=0..4), C_5 = 0.
+    """
+    lines = src_itp.read_text(encoding="utf-8").splitlines()
+
+    # Pass 1: collect equilibrium angles (deg) keyed by unordered (i, j, k) with central atom j
+    angle_eq_deg: dict[tuple[int, int, int], float] = {}
+    sec = ""
+    for line in lines:
+        code = line.split(";", 1)[0].strip()
+        if not code or code.startswith("#"):
+            continue
+        if code.startswith("[") and code.endswith("]"):
+            sec = code[1:-1].strip().lower()
+            continue
+        if sec == "angles":
+            parts = code.split()
+            if len(parts) >= 5:
+                try:
+                    ai, aj, ak = int(parts[0]), int(parts[1]), int(parts[2])
+                    theta0 = float(parts[4])
+                    angle_eq_deg[(ai, aj, ak)] = theta0
+                    angle_eq_deg[(ak, aj, ai)] = theta0
+                except ValueError:
+                    pass
+
+    # Pass 2: rewrite funct=10 angles and funct=11 dihedrals
+    out_lines: list[str] = []
+    n_reb_conv = 0
+    n_cbt_conv = 0
+    sec = ""
+    for line in lines:
+        if ";" in line:
+            code_part, comment_part = line.split(";", 1)
+            comment_suffix = f" ; {comment_part.strip()}"
+        else:
+            code_part = line
+            comment_suffix = ""
+        stripped = code_part.strip()
+        if not stripped or stripped.startswith("#"):
+            out_lines.append(line)
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sec = stripped[1:-1].strip().lower()
+            out_lines.append(line)
+            continue
+
+        parts = stripped.split()
+        if sec == "angles" and len(parts) >= 6 and parts[3] == "10":
+            ai, aj, ak = int(parts[0]), int(parts[1]), int(parts[2])
+            theta0 = float(parts[4])
+            k_reb = float(parts[5])
+            sin2 = math.sin(math.radians(theta0)) ** 2
+            if sin2 >= 0.067:  # theta0 in [15, 165] deg -> G96 cosine-harmonic
+                k_g96 = k_reb / sin2
+                out_lines.append(
+                    f"  {ai:3d} {aj:3d} {ak:3d}       2  {theta0:6.2f}  {k_g96:10.3f} ; fe_conv_from_reb10{comment_suffix}"
+                )
+            else:  # near-linear -> standard harmonic angle
+                out_lines.append(
+                    f"  {ai:3d} {aj:3d} {ak:3d}       1  {theta0:6.2f}  {k_reb:10.3f} ; fe_conv_from_reb10_linear{comment_suffix}"
+                )
+            n_reb_conv += 1
+            continue
+
+        if sec == "dihedrals" and len(parts) >= 11 and parts[4] == "11":
+            ai, aj, ak, al = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+            k_phi = float(parts[5])
+            a_coeffs = [float(parts[6 + n]) for n in range(5)]
+            t1 = angle_eq_deg.get((ai, aj, ak), 109.5)
+            t2 = angle_eq_deg.get((aj, ak, al), 109.5)
+            sin3_prod = (math.sin(math.radians(t1)) ** 3) * (math.sin(math.radians(t2)) ** 3)
+            c_rb = [((-1.0) ** n) * k_phi * sin3_prod * a_coeffs[n] for n in range(5)] + [0.0]
+            c_str = " ".join(f"{c:10.4f}" for c in c_rb)
+            out_lines.append(
+                f"  {ai:3d} {aj:3d} {ak:3d} {al:3d}    3  {c_str} ; fe_conv_from_cbt11{comment_suffix}"
+            )
+            n_cbt_conv += 1
+            continue
+
+        out_lines.append(line)
+
+    dst_itp.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return n_reb_conv, n_cbt_conv
 
 
 def _ensure_min_cubic_box(gro_path: Path, min_box_nm: float) -> float:
@@ -127,13 +246,16 @@ def setup_leg(
                 old_meta.get("vdw_lambdas") == vdw_lambdas
                 and old_meta.get("coul_lambdas") == coul_lambdas
             )
-            if old_done or schedule_matches:
+            has_bad_bonded = _has_unsupported_fe_bonded(leg_dir / "topol" / f"solute_{mol_id}.itp")
+            if old_done or (schedule_matches and not has_bad_bonded):
                 logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
                 return leg_dir
-            logger.info(
-                "[%s/%s] Incomplete leg has old schedule (%d states != %d); rebuilding.",
-                mol_id, solvent, old_n, len(vdw_lambdas),
+            reason = (
+                "contains FE-unsupported funct=10/11 bonded terms"
+                if has_bad_bonded
+                else f"old schedule ({old_n} states != {len(vdw_lambdas)})"
             )
+            logger.info("[%s/%s] Incomplete leg %s; rebuilding.", mol_id, solvent, reason)
             shutil.rmtree(leg_dir)
         except Exception:
             logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
@@ -144,7 +266,12 @@ def setup_leg(
     ff_files = copy_martini_ff(topdir)
 
     solute_itp_dst = topdir / f"solute_{mol_id}.itp"
-    shutil.copy2(itp_src, solute_itp_dst)
+    n_reb, n_cbt = _sanitize_itp_for_fe(itp_src, solute_itp_dst)
+    if n_reb or n_cbt:
+        logger.info(
+            "[%s/%s] Converted FE-unsupported bonded terms in solute copy: %d ReB(10->2/1), %d CBT(11->3)",
+            mol_id, solvent, n_reb, n_cbt,
+        )
     shutil.copy2(pdb_src, leg_dir / "solute_in.pdb")
     shutil.copy2(solvent_box, leg_dir / solvent_box.name)
 
