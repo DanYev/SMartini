@@ -128,6 +128,38 @@ def load_config(config_path: Optional[str | Path] = None) -> FEConfig:
     return cfg
 
 
+def snapshot_config(
+    cfg: FEConfig,
+    src_config: Optional[str | Path] = None,
+    filename: str = "submitted_config.yaml",
+) -> Path:
+    """Write a frozen config snapshot under ``cfg.work_dir`` for SLURM workers.
+
+    Freezing the config at submission time prevents a race condition when
+    ``metrics/config.yaml`` is edited between back-to-back batch submissions
+    for different benchmark sets.
+    """
+    src_path = Path(src_config) if src_config else DEFAULT_CONFIG_PATH
+    data: dict[str, Any] = {}
+    if src_path.exists():
+        with open(src_path, "r", encoding="utf-8") as fh:
+            loaded = yaml.safe_load(fh) or {}
+            if isinstance(loaded, dict):
+                data = loaded
+    data["set_csv"] = str(cfg.set_csv)
+    data["work_dir"] = str(cfg.work_dir)
+    data["solvents_dir"] = str(cfg.solvents_dir)
+    data.pop("test_set_csv", None)
+
+    cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    out_path = cfg.work_dir / filename
+    tmp_path = cfg.work_dir / f".{filename}.{os.getpid()}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(data, fh, sort_keys=False)
+    os.replace(tmp_path, out_path)
+    return out_path.resolve()
+
+
 def get_martini_params_dir() -> Path:
     import smartini
 

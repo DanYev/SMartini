@@ -51,6 +51,7 @@ from metrics.fe_config import (
     load_config,
     load_test_set,
     record_failure,
+    snapshot_config,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
@@ -260,18 +261,23 @@ def submit_aamd_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         "dry-run" if args.dry_run else ("local" if args.local else "slurm"),
     )
 
+    cfg_snapshot = (
+        (cfg.work_dir / "submitted_config.yaml").resolve()
+        if args.dry_run
+        else snapshot_config(cfg, args.config)
+    )
+
     for b_idx, batch in enumerate(batches, start=1):
         tag = f"aamd_b{b_idx:03d}_{batch[0]}-{batch[-1]}"
         py_args = [
             str(FE_DIR / "submit_aamd_batches.py"),
             "--run-batch",
+            "--config", str(cfg_snapshot),
             "--mols", *batch,
             "--aa-ns", str(args.aa_ns),
             "--aa-timestep-fs", str(args.aa_timestep_fs),
             "--aa-trj-nout", str(args.aa_trj_nout),
         ]
-        if args.config:
-            py_args.extend(["--config", str(Path(args.config).resolve())])
         if args.force:
             py_args.append("--force")
 

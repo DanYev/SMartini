@@ -58,6 +58,7 @@ from metrics.fe_config import (
     load_test_set,
     parse_itp_info,
     record_failure,
+    snapshot_config,
 )
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
@@ -319,18 +320,23 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         "dry-run" if args.dry_run else ("local" if args.local else "slurm"),
     )
 
+    cfg_snapshot = (
+        (cfg.work_dir / "submitted_config.yaml").resolve()
+        if args.dry_run
+        else snapshot_config(cfg, args.config)
+    )
+
     for b_idx, batch in enumerate(batches, start=1):
         tag = f"fit_b{b_idx:03d}_{batch[0]}-{batch[-1]}"
         py_args = [
             str(FE_DIR / "submit_fit_batches.py"),
             "--run-batch",
+            "--config", str(cfg_snapshot),
             "--mols", *batch,
             "--nruns", str(args.nruns),
             "--cg-nsteps", str(args.cg_nsteps),
             "--first-dt", str(args.first_dt),
         ]
-        if args.config:
-            py_args.extend(["--config", str(Path(args.config).resolve())])
         effective_ntomp = args.ntomp if args.ntomp is not None else args.cpus
         if effective_ntomp is not None:
             py_args.extend(["--ntomp", str(effective_ntomp)])

@@ -86,6 +86,15 @@ All batch runners automatically record failures to `<MOL_ID>/failed.json` and re
 python metrics/update_failed.py
 ```
 
+### 8. Clean up FE, SASA, and/or Wasserstein outputs
+Deletes selected metric caches, directories, summaries, and plots while preserving `aa_md/`, `cg_md/`, `<MOL>.itp`, and shared solvents:
+```bash
+python metrics/cleanup.py all --dry-run
+python metrics/cleanup.py fe --work-dir metrics/mad
+python metrics/cleanup.py sasa wass --work-dir metrics/test_set
+python metrics/cleanup.py all --work-dir metrics/test_set_1 --include-logs
+```
+
 ## Thermodynamic Cycle Sign Convention
 - $\lambda = 0$: solute fully coupled to solvent; $\lambda = 1$: solute decoupled (ideal gas, `couple-intramol = no`).
 - $\Delta G_{\text{solv}}(\text{solvent}) = -\Delta G_{\text{decouple}}(\text{solvent})$
