@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import datetime
+import json
 import os
 import re
 import shutil
@@ -17,7 +19,9 @@ from reforge.cli import change_directory, gmx as reforge_gmx, resolve_gmx_callab
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FE_DIR = Path(__file__).resolve().parent
+FE_SCRIPTS_DIR = FE_DIR / "free_energy"
 DEFAULT_CONFIG_PATH = FE_DIR / "config.yaml"
+FAILED_JSON_NAME = "failed.json"
 
 MARTINI_FF_FILES = [
     "martini_v3.0.0.itp",
@@ -45,19 +49,18 @@ class FEConfig:
     dry_octanol_n_oco: int = 300
     solvent_init_box_nm: float = 4.5
     solvent_eq_nsteps: int = 10000
-    min_box_nm: float = 3.6
-    solute_pad_nm: float = 1.5
+    min_box_nm: float = 3.0
+    solute_pad_nm: float = 1.2
     solvate_radius_nm: float = 0.21
-    dt: float = 0.010
+    dt: float = 0.015
     em_nsteps: int = 1000
-    eq_nsteps: int = 10000
-    prod_nsteps: int = 100000
-    nstdhdl: int = 100
+    eq_nsteps: int = 5000
+    prod_nsteps: int = 50000
+    nstdhdl: int = 50
     discard_ps: float = 50.0
     vdw_lambdas: list[float] = field(
         default_factory=lambda: [
-            0.00, 0.10, 0.20, 0.30, 0.40, 0.50,
-            0.60, 0.65, 0.70, 0.75, 0.80, 0.90, 1.00,
+            0.00, 0.20, 0.40, 0.60, 0.70, 0.80, 0.90, 1.00,
         ]
     )
     coul_lambdas_charged: list[float] = field(
@@ -389,3 +392,160 @@ def write_simple_ndx(ndx_path: Path, n_total: int, n_solute: int) -> None:
         _write_grp(fh, "Solute", list(range(1, n_solute + 1)))
         if n_total > n_solute:
             _write_grp(fh, "Solvent", list(range(n_solute + 1, n_total + 1)))
+
+
+# =============================================================================
+# Failure tracking (<mol_dir>/failed.json -> <work_dir>/failed.csv)
+# =============================================================================
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def record_failure(cfg: FEConfig, mol_id: str, failed_step: str, error: str) -> Path:
+    """Record a per-molecule failure marker and atomically refresh ``work/failed.csv``."""
+    mol_dir = cfg.molecules_dir / mol_id
+    mol_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "mol_id": mol_id,
+        "failed_step": failed_step,
+        "error": " ".join(str(error).splitlines()).strip()[:300],
+        "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    fail_path = mol_dir / FAILED_JSON_NAME
+    _atomic_write_text(fail_path, json.dumps(payload, indent=2) + "\n")
+    refresh_failed_csv(cfg, audit_disk=False)
+    return fail_path
+
+
+def clear_failure(cfg: FEConfig, mol_id: str, step_prefix: str | None = None) -> None:
+    """Remove ``<mol_dir>/failed.json`` when a molecule succeeds at a step."""
+    fail_path = cfg.molecules_dir / mol_id / FAILED_JSON_NAME
+    if not fail_path.exists():
+        return
+    if step_prefix is not None:
+        try:
+            data = json.loads(fail_path.read_text(encoding="utf-8"))
+            if not str(data.get("failed_step", "")).startswith(step_prefix):
+                return
+        except Exception:
+            pass
+    fail_path.unlink(missing_ok=True)
+    refresh_failed_csv(cfg, audit_disk=False)
+
+
+def _infer_disk_failure(mol_id: str, mol_dir: Path) -> dict[str, str] | None:
+    """Infer an unrecorded failure (e.g. SLURM timeout/OOM) from on-disk outputs."""
+    if not mol_dir.exists():
+        return None
+
+    has_aamd = (mol_dir / "aa_md" / "samples.xtc").exists()
+    if not has_aamd:
+        return {
+            "mol_id": mol_id,
+            "failed_step": "aamd",
+            "error": "missing aa_md/samples.xtc",
+            "timestamp": "",
+        }
+
+    has_itp = (mol_dir / f"{mol_id}.itp").exists()
+    has_fit_done = (mol_dir / "fit_done.json").exists()
+    if not (has_itp and has_fit_done):
+        has_cg = (mol_dir / "cg_md" / "mdrun" / "samples.xtc").exists()
+        detail = "missing fit_done.json (cg_md partial)" if has_cg else "missing fit_done.json / fitted .itp"
+        return {
+            "mol_id": mol_id,
+            "failed_step": "fit",
+            "error": detail,
+            "timestamp": "",
+        }
+
+    # Check partially started FE legs (e.g., timed-out SLURM batch)
+    fe_dir = mol_dir / "fe"
+    if fe_dir.exists():
+        incomplete_legs: list[str] = []
+        for solv in ("water", "octanol"):
+            leg_dir = fe_dir / solv
+            meta_path = leg_dir / "fe_leg_meta.json"
+            if not leg_dir.exists():
+                continue
+            if not meta_path.exists():
+                incomplete_legs.append(f"{solv}:setup_incomplete")
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                n_states = int(meta.get("n_states", 0))
+            except Exception:
+                incomplete_legs.append(f"{solv}:bad_meta")
+                continue
+            done = sum(
+                1
+                for i in range(n_states)
+                if (leg_dir / f"lambda_{i:02d}" / "prod_dhdl.xvg").exists()
+                and (leg_dir / f"lambda_{i:02d}" / "prod.gro").exists()
+            )
+            if n_states == 0 or done < n_states:
+                incomplete_legs.append(f"{solv}:{done}/{n_states}")
+        if incomplete_legs:
+            return {
+                "mol_id": mol_id,
+                "failed_step": "fe_run",
+                "error": "incomplete FE leg(s): " + ", ".join(incomplete_legs),
+                "timestamp": "",
+            }
+
+    return None
+
+
+def refresh_failed_csv(cfg: FEConfig, audit_disk: bool = False) -> tuple[list[dict[str, str]], Path]:
+    """Collect per-molecule failures into ``<work_dir>/failed.csv`` atomically."""
+    manifest = load_test_set(cfg.test_set_csv)
+    rows: list[dict[str, str]] = []
+
+    for m in manifest:
+        mol_id = m["mol_id"]
+        mol_dir = cfg.molecules_dir / mol_id
+        fail_path = mol_dir / FAILED_JSON_NAME
+        rec: dict[str, str] | None = None
+        if fail_path.exists():
+            try:
+                data = json.loads(fail_path.read_text(encoding="utf-8"))
+                rec = {
+                    "mol_id": mol_id,
+                    "failed_step": str(data.get("failed_step", "")),
+                    "error": str(data.get("error", "")),
+                    "timestamp": str(data.get("timestamp", "")),
+                }
+            except Exception:
+                rec = {
+                    "mol_id": mol_id,
+                    "failed_step": "unknown",
+                    "error": "unreadable failed.json",
+                    "timestamp": "",
+                }
+        elif audit_disk:
+            rec = _infer_disk_failure(mol_id, mol_dir)
+
+        if rec is not None:
+            rows.append({
+                "mol_id": mol_id,
+                "subset": m.get("subset", ""),
+                "name": m.get("name", ""),
+                "failed_step": rec["failed_step"],
+                "error": rec["error"],
+                "timestamp": rec["timestamp"],
+            })
+
+    out_csv = cfg.work_dir / "failed.csv"
+    cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    fieldnames = ["mol_id", "subset", "name", "failed_step", "error", "timestamp"]
+    tmp = out_csv.with_name(f".{out_csv.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, out_csv)
+    return rows, out_csv

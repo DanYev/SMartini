@@ -2,13 +2,12 @@
 """Step 1: Coarse-grain test-set compounds with SMartini.
 
 Reads compounds from ``datasets/test_set/test_set.csv`` (supporting both
-``smiles`` and ``sdf`` inputs), generates Martini 3 CG topologies and
-structures in ``<work_dir>/molecules/<MOL_ID>/``, and writes a summary table
-``<work_dir>/cg_summary.csv``.
+``smiles`` and ``sdf`` inputs) and generates Martini 3 CG topologies and
+structures in ``<work_dir>/molecules/<MOL_ID>/``.
 
 Usage:
     conda activate smartini
-    python metrics/1_cg_molecules.py [--subset smiles_sized|sdf_random] [--mols SMI001 SDF001] [--limit N]
+    python metrics/free_energy/1_cg_molecules.py [--subset smiles_sized|sdf_random] [--mols SMI001 SDF001] [--limit N]
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -178,20 +177,7 @@ def main() -> None:
             (fail_dir / "cg_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         results.append(meta)
 
-    cfg.work_dir.mkdir(parents=True, exist_ok=True)
-    summary_csv = cfg.work_dir / "cg_summary.csv"
-    fieldnames = [
-        "mol_id", "subset", "input_type", "smiles", "exp_logp", "heavy_atoms",
-        "size_bin", "status", "moltype", "n_beads", "bead_types", "total_charge",
-        "itp_file", "pdb_file", "error",
-    ]
-    with open(summary_csv, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        for r in results:
-            writer.writerow({k: r.get(k, "") for k in fieldnames})
-
-    logger.info("Finished CG generation: %d/%d succeeded. Summary -> %s", n_ok, len(results), summary_csv)
+    logger.info("Finished CG generation: %d/%d succeeded.", n_ok, len(results))
 
 
 if __name__ == "__main__":

@@ -7,10 +7,10 @@ SLURM jobs using ``reforge.cli.sbatch`` (slurm mode).
 
 Usage:
     # Local execution (after `module load gromacs/2023.4-gpu && conda activate smartini`):
-    python metrics/3_run_fe.py --mode local --mols SMI006 --solvents water octanol
+    python metrics/free_energy/3_run_fe.py --mode local --mols SMI006 --solvents water octanol
 
     # Submit SLURM jobs (one job per molecule running both water & octanol legs):
-    python metrics/3_run_fe.py --mode slurm --subset smiles_sized
+    python metrics/free_energy/3_run_fe.py --mode slurm --subset smiles_sized
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import logging
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -172,7 +172,7 @@ def submit_mol_slurm(
         sb_kwargs["gres"] = gres
 
     py_args = [
-        str(FE_DIR / "3_run_fe.py"),
+        str(Path(__file__).resolve()),
         "--mode", "local",
         "--mols", mol_id,
         "--solvents", *solvents,

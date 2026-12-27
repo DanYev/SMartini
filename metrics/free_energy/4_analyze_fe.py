@@ -25,7 +25,7 @@ Outputs (in ``<work_dir>/``):
 
 Usage:
     conda activate smartini
-    python metrics/4_analyze_fe.py [--mols SMI006 ...] [--gmx-bar]
+    python metrics/free_energy/4_analyze_fe.py [--mols SMI006 ...] [--gmx-bar]
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ import numpy as np
 from scipy import optimize, stats
 from scipy.special import logsumexp
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 

@@ -16,7 +16,7 @@ For each molecule and each solvent leg (``water``, ``octanol``):
 Usage:
     module load gromacs/2023.4-gpu
     conda activate smartini
-    python metrics/2_setup_fe.py [--mols SMI001 SDF001] [--solvents water octanol]
+    python metrics/free_energy/2_setup_fe.py [--mols SMI001 SDF001] [--solvents water octanol]
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import shutil
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -113,9 +113,31 @@ def setup_leg(
 
     leg_dir = mol_dir / "fe" / solvent
     meta_file = leg_dir / "fe_leg_meta.json"
+    coul_lambdas, vdw_lambdas, couple_lambda0 = lambda_schedule(cfg, itp_info["has_charge"])
     if meta_file.exists() and not force:
-        logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
-        return leg_dir
+        try:
+            old_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            old_n = int(old_meta.get("n_states", 0))
+            old_done = old_n > 0 and all(
+                (leg_dir / f"lambda_{i:02d}" / "prod_dhdl.xvg").exists()
+                and (leg_dir / f"lambda_{i:02d}" / "prod.gro").exists()
+                for i in range(old_n)
+            )
+            schedule_matches = (
+                old_meta.get("vdw_lambdas") == vdw_lambdas
+                and old_meta.get("coul_lambdas") == coul_lambdas
+            )
+            if old_done or schedule_matches:
+                logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
+                return leg_dir
+            logger.info(
+                "[%s/%s] Incomplete leg has old schedule (%d states != %d); rebuilding.",
+                mol_id, solvent, old_n, len(vdw_lambdas),
+            )
+            shutil.rmtree(leg_dir)
+        except Exception:
+            logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
+            return leg_dir
 
     leg_dir.mkdir(parents=True, exist_ok=True)
     topdir = leg_dir / "topol"

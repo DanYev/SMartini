@@ -9,7 +9,7 @@ Creates equilibrated NPT boxes in ``<work_dir>/solvents/``:
 Usage:
     module load gromacs/2023.4-gpu
     conda activate smartini
-    python metrics/0_prep_solvents.py [--config metrics/config.yaml] [--all] [--force]
+    python metrics/free_energy/0_prep_solvents.py [--config metrics/config.yaml] [--all] [--force]
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import shutil
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
