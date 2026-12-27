@@ -1,6 +1,6 @@
 # SMartini Bead-Assignment Error Attribution Report
 
-- **Generated:** 2026-12-27 00:25
+- **Generated:** 2026-12-27 00:35
 - **Sources:** `mad` (n=82) — total **82** molecules, **305** assigned beads
 - **Sign convention:** `err = ΔG_calc - ΔG_exp` (`+` = too lipophilic, `-` = too hydrophilic)
 - **Attribution model:** Ridge regression (`α = 2.0`) with molecule-level bootstrap 95% CIs
