@@ -128,28 +128,99 @@ def load_config(config_path: Optional[str | Path] = None) -> FEConfig:
     return cfg
 
 
-def apply_work_dir_override(cfg: FEConfig, work_dir: Optional[str | Path]) -> FEConfig:
+_NON_WORK_DIRS = {"free_energy", "solvents", "plots", "__pycache__"}
+_WORK_DIR_SENTINELS = (
+    "molecules",
+    "fe_summary.csv",
+    "sasa_summary.csv",
+    "wasserstein_summary.csv",
+    "wasserstein_terms.csv",
+)
+
+
+def _available_work_dirs() -> list[str]:
+    """List existing benchmark work directories under ``metrics/``."""
+    if not FE_DIR.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in FE_DIR.iterdir()
+        if p.is_dir() and not p.name.startswith(".") and p.name not in _NON_WORK_DIRS
+    )
+
+
+def discover_work_dirs() -> list[Path]:
+    """Return sorted existing benchmark work directories under ``metrics/``."""
+    if not FE_DIR.is_dir():
+        return []
+    found: list[Path] = []
+    for p in sorted(FE_DIR.iterdir(), key=lambda x: x.name):
+        if not p.is_dir() or p.name.startswith(".") or p.name in _NON_WORK_DIRS:
+            continue
+        if any((p / sentinel).exists() for sentinel in _WORK_DIR_SENTINELS):
+            found.append(p.resolve())
+    return found
+
+
+def _available_datasets() -> list[str]:
+    """List dataset names with a ``datasets/<name>/<name>.csv`` manifest."""
+    ds_dir = REPO_ROOT / "datasets"
+    if not ds_dir.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in ds_dir.iterdir()
+        if p.is_dir() and (p / f"{p.name}.csv").is_file()
+    )
+
+
+def apply_work_dir_override(
+    cfg: FEConfig,
+    work_dir: Optional[str | Path],
+    *,
+    must_exist: bool = True,
+    allow_dataset_manifest: bool = False,
+) -> FEConfig:
     """Override ``cfg.work_dir`` (and auto-match ``cfg.set_csv`` when available).
 
     Accepts either a path (e.g. ``metrics/mad`` or an absolute path) or a bare
     benchmark name (e.g. ``mad``, ``test_set_2`` -> ``metrics/<name>``). If a
     matching manifest exists at ``datasets/<name>/<name>.csv``, ``cfg.set_csv``
     is updated automatically so ``-w`` works without editing ``metrics/config.yaml``.
-    """
-    if not work_dir:
-        return cfg
-    raw = str(work_dir).strip()
-    wd = Path(raw)
-    if not wd.is_absolute():
-        if len(wd.parts) == 1 and not (REPO_ROOT / wd).exists() and (FE_DIR / wd).parent == FE_DIR:
-            wd = (FE_DIR / wd).resolve()
-        else:
-            wd = (REPO_ROOT / wd).resolve()
-    cfg.work_dir = wd
 
-    candidate_csv = (REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv").resolve()
-    if candidate_csv.exists():
-        cfg.set_csv = candidate_csv
+    When ``must_exist=True`` (the default), verifies that ``cfg.work_dir`` is an
+    existing directory and raises ``FileNotFoundError`` otherwise. Set
+    ``allow_dataset_manifest=True`` for entry-point scripts that legitimately
+    initialize a new work directory from an existing ``datasets/<name>/<name>.csv``.
+    """
+    if work_dir:
+        raw = str(work_dir).strip()
+        wd = Path(raw)
+        if not wd.is_absolute():
+            if len(wd.parts) == 1 and not (REPO_ROOT / wd).exists() and (FE_DIR / wd).parent == FE_DIR:
+                wd = (FE_DIR / wd).resolve()
+            else:
+                wd = (REPO_ROOT / wd).resolve()
+        cfg.work_dir = wd
+
+        candidate_csv = (REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv").resolve()
+        if candidate_csv.exists():
+            cfg.set_csv = candidate_csv
+
+    if must_exist and not cfg.work_dir.is_dir():
+        candidate_csv = (REPO_ROOT / "datasets" / cfg.work_dir.name / f"{cfg.work_dir.name}.csv").resolve()
+        if not (allow_dataset_manifest and candidate_csv.is_file()):
+            hint_parts: list[str] = []
+            avail_wd = _available_work_dirs()
+            if avail_wd:
+                hint_parts.append(f"existing work dirs under metrics/: {', '.join(avail_wd)}")
+            if allow_dataset_manifest:
+                avail_ds = _available_datasets()
+                if avail_ds:
+                    hint_parts.append(f"available datasets under datasets/: {', '.join(avail_ds)}")
+            hint = f" ({'; '.join(hint_parts)})" if hint_parts else ""
+            raise FileNotFoundError(f"Work directory does not exist: {cfg.work_dir}{hint}")
+
     return cfg
 
 

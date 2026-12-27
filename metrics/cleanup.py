@@ -233,7 +233,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    try:
+        cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
 
     target_set: set[str] = set()
     for t in args.targets:
@@ -241,10 +245,6 @@ def main() -> None:
             target_set.update(("fe", "sasa", "wass"))
         else:
             target_set.add(t)
-
-    if not cfg.work_dir.exists():
-        logger.warning("Work directory does not exist: %s", cfg.work_dir)
-        return
 
     paths, failure_clears = _collect_targets(
         cfg,

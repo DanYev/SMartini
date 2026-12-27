@@ -432,7 +432,11 @@ def main() -> None:
     parser.add_argument("--merge", action="store_true", help="Only merge existing per-molecule wasserstein.json files")
     args = parser.parse_args()
 
-    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    try:
+        cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
 
     if args.merge:
         summary_rows, _, sum_csv, terms_csv, report_path, report_md = merge_cached_wasserstein(

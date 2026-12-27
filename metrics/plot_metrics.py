@@ -19,7 +19,7 @@ and writes:
 
 Usage:
     mamba activate smartini
-    python metrics/plot_metrics.py [-w WORK_DIR] [--estimator mbar|bar|ti] [--label-outliers 5] [--per-molecule]
+    python metrics/plot_metrics.py [-w WORK_DIR | --all] [--estimator mbar|bar|ti] [--label-outliers 5] [--per-molecule]
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import apply_work_dir_override, load_config
+from metrics.fe_config import FE_DIR, apply_work_dir_override, discover_work_dirs, load_config
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.plot")
@@ -52,11 +52,22 @@ DARK_PURPLE = "#5a46a0"
 VIOLIN_COLORS = ["#6b58b5", "#8a76cc", "#a594dc"]
 
 
-def _load_csv_rows(path: Path) -> list[dict[str, str]]:
+def _load_csv_rows(path: Path, dataset: str = "") -> list[dict[str, str]]:
     if not path.exists():
         return []
     with open(path, "r", newline="", encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+        rows = list(csv.DictReader(fh))
+    if dataset:
+        for r in rows:
+            r["_dataset"] = dataset
+    return rows
+
+
+def _load_combined_csv_rows(work_dirs: list[Path], filename: str) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for wd in work_dirs:
+        rows.extend(_load_csv_rows(wd / filename, dataset=wd.name))
+    return rows
 
 
 def _style_axes(ax: Any) -> None:
@@ -87,7 +98,12 @@ def draw_panel_a_sasa(
 
     aa = np.array([float(r["aa_sasa_mean"]) for r in sasa_rows], dtype=float)
     cg = np.array([float(r["cg_sasa_mean"]) for r in sasa_rows], dtype=float)
-    ids = [r["mol_id"] for r in sasa_rows]
+    datasets = {r.get("_dataset", "") for r in sasa_rows if r.get("_dataset")}
+    multi_ds = len(datasets) > 1
+    ids = [
+        f"{r['_dataset']}:{r['mol_id']}" if (multi_ds and r.get("_dataset")) else r["mol_id"]
+        for r in sasa_rows
+    ]
 
     lo = max(0.0, math.floor(min(float(aa.min()), float(cg.min())) - 0.5))
     hi = math.ceil(max(float(aa.max()), float(cg.max())) + 0.5)
@@ -225,7 +241,7 @@ def draw_panel_c_wasserstein(
 ) -> None:
     """Violin + IQR/median + strip plot of bonded Wasserstein distances (Bonds/Angles/Dihedrals)."""
     groups: dict[str, list[float]] = {"Bonds": [], "Angles": [], "Dihedrals": []}
-    mol_ids_seen: set[str] = set()
+    mol_ids_seen: set[tuple[str, str]] = set()
 
     if not per_molecule and wass_term_rows:
         for r in wass_term_rows:
@@ -236,18 +252,19 @@ def draw_panel_c_wasserstein(
             val = float(val_str)
             if math.isnan(val):
                 continue
+            mol_key = (r.get("_dataset", ""), r.get("mol_id", ""))
             if tt == "bond":
                 groups["Bonds"].append(val)
-                if r.get("mol_id"):
-                    mol_ids_seen.add(r["mol_id"])
+                if mol_key[1]:
+                    mol_ids_seen.add(mol_key)
             elif tt == "angle":
                 groups["Angles"].append(val)
-                if r.get("mol_id"):
-                    mol_ids_seen.add(r["mol_id"])
+                if mol_key[1]:
+                    mol_ids_seen.add(mol_key)
             elif tt == "dihedral":
                 groups["Dihedrals"].append(val)
-                if r.get("mol_id"):
-                    mol_ids_seen.add(r["mol_id"])
+                if mol_key[1]:
+                    mol_ids_seen.add(mol_key)
     elif wass_sum_rows:
         col_map = [
             ("Bonds", "bond_wass_mean"),
@@ -255,14 +272,15 @@ def draw_panel_c_wasserstein(
             ("Dihedrals", "dihedral_wass_mean"),
         ]
         for r in wass_sum_rows:
+            mol_key = (r.get("_dataset", ""), r.get("mol_id", ""))
             for label, col in col_map:
                 val_str = r.get(col, "")
                 if val_str:
                     val = float(val_str)
                     if not math.isnan(val):
                         groups[label].append(val)
-                        if r.get("mol_id"):
-                            mol_ids_seen.add(r["mol_id"])
+                        if mol_key[1]:
+                            mol_ids_seen.add(mol_key)
 
     non_empty = [(k, np.asarray(v, dtype=float)) for k, v in groups.items() if len(v) > 0]
     if not non_empty:
@@ -349,6 +367,7 @@ def main() -> None:
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
+    parser.add_argument("--all", action="store_true", help="Combine all benchmark work dirs under metrics/ and write plots to metrics/plots/")
     parser.add_argument("--sasa-csv", type=str, default=None, help="Override sasa_summary.csv path")
     parser.add_argument("--fe-csv", type=str, default=None, help="Override fe_summary.csv path")
     parser.add_argument("--wass-terms-csv", type=str, default=None, help="Override wasserstein_terms.csv path")
@@ -360,18 +379,54 @@ def main() -> None:
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")
     args = parser.parse_args()
 
-    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
-    sasa_csv = Path(args.sasa_csv) if args.sasa_csv else (cfg.results_dir / "sasa_summary.csv")
-    fe_csv = Path(args.fe_csv) if args.fe_csv else (cfg.results_dir / "fe_summary.csv")
-    wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else (cfg.results_dir / "wasserstein_terms.csv")
-    wass_sum_csv = Path(args.wass_summary_csv) if args.wass_summary_csv else (cfg.results_dir / "wasserstein_summary.csv")
-    plots_dir = Path(args.out_dir) if args.out_dir else (cfg.results_dir / "plots")
-    plots_dir.mkdir(parents=True, exist_ok=True)
+    if args.all and args.work_dir:
+        parser.error("Cannot combine --all with -w/--work-dir")
 
-    sasa_rows = _load_csv_rows(sasa_csv)
-    fe_rows = _load_csv_rows(fe_csv)
-    wass_term_rows = _load_csv_rows(wass_terms_csv)
-    wass_sum_rows = _load_csv_rows(wass_sum_csv)
+    if args.all:
+        work_dirs = discover_work_dirs()
+        if not work_dirs:
+            logger.error("No benchmark work directories found under %s", FE_DIR)
+            sys.exit(1)
+        logger.info("Combining %d work directories: %s", len(work_dirs), ", ".join(wd.name for wd in work_dirs))
+        plots_dir = Path(args.out_dir).resolve() if args.out_dir else (FE_DIR / "plots")
+        plots_dir.mkdir(parents=True, exist_ok=True)
+        sasa_rows = _load_csv_rows(Path(args.sasa_csv)) if args.sasa_csv else _load_combined_csv_rows(work_dirs, "sasa_summary.csv")
+        fe_rows = _load_csv_rows(Path(args.fe_csv)) if args.fe_csv else _load_combined_csv_rows(work_dirs, "fe_summary.csv")
+        wass_term_rows = _load_csv_rows(Path(args.wass_terms_csv)) if args.wass_terms_csv else _load_combined_csv_rows(work_dirs, "wasserstein_terms.csv")
+        wass_sum_rows = _load_csv_rows(Path(args.wass_summary_csv)) if args.wass_summary_csv else _load_combined_csv_rows(work_dirs, "wasserstein_summary.csv")
+        out_combined = plots_dir / "metrics_overview.png"
+    else:
+        all_custom_paths = bool(
+            args.out_dir
+            and args.sasa_csv
+            and args.fe_csv
+            and (args.wass_terms_csv or args.wass_summary_csv)
+        )
+        try:
+            cfg = apply_work_dir_override(
+                load_config(args.config),
+                args.work_dir,
+                must_exist=bool(args.work_dir) or not all_custom_paths,
+            )
+        except FileNotFoundError as exc:
+            logger.error("%s", exc)
+            sys.exit(1)
+        sasa_csv = Path(args.sasa_csv) if args.sasa_csv else (cfg.results_dir / "sasa_summary.csv")
+        fe_csv = Path(args.fe_csv) if args.fe_csv else (cfg.results_dir / "fe_summary.csv")
+        wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else (cfg.results_dir / "wasserstein_terms.csv")
+        wass_sum_csv = Path(args.wass_summary_csv) if args.wass_summary_csv else (cfg.results_dir / "wasserstein_summary.csv")
+        plots_dir = Path(args.out_dir) if args.out_dir else (cfg.results_dir / "plots")
+        plots_dir.mkdir(parents=True, exist_ok=True)
+
+        sasa_rows = _load_csv_rows(sasa_csv)
+        fe_rows = _load_csv_rows(fe_csv)
+        wass_term_rows = _load_csv_rows(wass_terms_csv)
+        wass_sum_rows = _load_csv_rows(wass_sum_csv)
+        out_combined = (
+            plots_dir.parent / "metrics_overview.png"
+            if plots_dir.name == "plots"
+            else plots_dir / "metrics_overview.png"
+        )
 
     # Combined 3-panel A, B, C figure
     fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(13.8, 4.4), dpi=200)
@@ -384,11 +439,6 @@ def main() -> None:
     ax_c.text(-0.15, 1.04, "C", transform=ax_c.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
 
     fig.tight_layout(w_pad=2.4)
-    out_combined = (
-        plots_dir.parent / "metrics_overview.png"
-        if plots_dir.name == "plots"
-        else plots_dir / "metrics_overview.png"
-    )
     fig.savefig(out_combined, bbox_inches="tight")
     plt.close(fig)
     logger.info("Wrote combined 3-panel metrics overview -> %s", out_combined)

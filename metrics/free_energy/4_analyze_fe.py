@@ -60,6 +60,7 @@ from metrics.fe_config import (
     FEConfig,
     GAS_CONSTANT_KJ,
     _clean_mpi_env,
+    apply_work_dir_override,
     load_config,
     load_test_set,
 )
@@ -1010,6 +1011,7 @@ def merge_cached_fe(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Analyze Martini 3 TI/BAR/MBAR logP results and plot.")
     parser.add_argument("--config", type=str, default=None)
+    parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None)
     parser.add_argument("--gmx-bar", action="store_true", help="Also cross-check with native `gmx bar`")
@@ -1022,7 +1024,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
+    try:
+        cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     if args.merge:
         summary_rows, report_md = merge_cached_fe(
             cfg, subset=args.subset, mol_ids=args.mols, make_plots=not args.no_plots, sort_by=args.sort,

@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import FEConfig, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import FEConfig, apply_work_dir_override, load_config, load_test_set, parse_itp_info
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.sasa")
@@ -379,6 +379,7 @@ def merge_cached_sasa(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compute AA vs. CG SASA from fitting pipeline trajectories.")
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
+    parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--examples", action="store_true", help="Run on examples/ directory instead of work/molecules/")
@@ -390,7 +391,15 @@ def main() -> None:
     parser.add_argument("--out-csv", type=str, default=None, help="Optional custom output CSV path")
     args = parser.parse_args()
 
-    cfg: FEConfig = load_config(args.config)
+    try:
+        cfg: FEConfig = apply_work_dir_override(
+            load_config(args.config),
+            args.work_dir,
+            must_exist=bool(args.work_dir) or not args.examples,
+        )
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     out_csv = Path(args.out_csv) if args.out_csv else (cfg.results_dir / "sasa_summary.csv")
 
     if args.merge:

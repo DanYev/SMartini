@@ -310,7 +310,11 @@ def main() -> None:
     if args.batch_size < 1:
         parser.error("--batch-size must be >= 1")
 
-    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    try:
+        cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     if args.merge:
         merged, csv_path, report_path, report_md = merge_cached_sasa(
             cfg, subset=args.subset, mol_ids=args.mols,

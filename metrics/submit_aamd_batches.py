@@ -342,7 +342,16 @@ def main() -> None:
     if args.batch_size < 1:
         parser.error("--batch-size must be >= 1")
 
-    cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
+    try:
+        cfg = apply_work_dir_override(
+            load_config(args.config),
+            args.work_dir,
+            must_exist=True,
+            allow_dataset_manifest=True,
+        )
+    except FileNotFoundError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     if args.run_batch:
         if not args.mols:
             parser.error("--run-batch requires --mols")

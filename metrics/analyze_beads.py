@@ -56,7 +56,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import get_martini_params_dir, load_config
+from metrics.fe_config import FE_DIR, apply_work_dir_override, discover_work_dirs, get_martini_params_dir, load_config
 from smartini.solver import read_delta_f_types
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
@@ -748,26 +748,53 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="SMartini bead-type error attribution dashboard.")
     parser.add_argument("--config", type=Path, default=None, help="Path to metrics/config.yaml")
     parser.add_argument(
+        "-w",
         "--work-dirs",
         nargs="+",
-        type=Path,
+        type=str,
         default=None,
-        help="One or more benchmark work dirs containing fe_summary.csv (default: cfg.work_dir)",
+        help="One or more benchmark work dirs containing fe_summary.csv (e.g. metrics/mad or mad; default: cfg.work_dir)",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Combine all benchmark work dirs under metrics/ and write outputs to metrics/plots/",
     )
     parser.add_argument(
         "--out-dir",
         type=Path,
         default=None,
-        help="Output directory for summary CSV, report MD, and plots/bead_attribution.png (default: first work-dir)",
+        help="Output directory for summary CSV, report MD, and plot (default: first work-dir, or metrics/plots with --all)",
     )
     parser.add_argument("--ridge-alpha", type=float, default=2.0, help="Ridge L2 regularization strength (default: 2.0)")
     parser.add_argument("--n-boot", type=int, default=400, help="Bootstrap resamples for 95%% CIs (default: 400)")
     parser.add_argument("--min-count", type=int, default=3, help="Minimum bead occurrences shown in tables/plots (default: 3)")
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
-    work_dirs = [p.resolve() for p in args.work_dirs] if args.work_dirs else [cfg.work_dir]
-    out_dir = args.out_dir.resolve() if args.out_dir else work_dirs[0]
+    if args.all and args.work_dirs:
+        parser.error("Cannot combine --all with -w/--work-dirs")
+
+    if args.all:
+        work_dirs = discover_work_dirs()
+        if not work_dirs:
+            logger.error("No benchmark work directories found under %s", FE_DIR)
+            sys.exit(1)
+        logger.info("Combining %d work directories: %s", len(work_dirs), ", ".join(wd.name for wd in work_dirs))
+        out_dir = args.out_dir.resolve() if args.out_dir else (FE_DIR / "plots")
+    else:
+        base_cfg = load_config(args.config)
+        try:
+            if args.work_dirs:
+                work_dirs = [
+                    apply_work_dir_override(load_config(args.config), wd).work_dir
+                    for wd in args.work_dirs
+                ]
+            else:
+                work_dirs = [apply_work_dir_override(base_cfg, None).work_dir]
+        except FileNotFoundError as exc:
+            logger.error("%s", exc)
+            sys.exit(1)
+        out_dir = args.out_dir.resolve() if args.out_dir else work_dirs[0]
 
     delta_f_map = read_delta_f_types()
     records: list[MolRecord] = []
@@ -790,7 +817,11 @@ def main() -> None:
 
     summary_csv = out_dir / "bead_attribution_summary.csv"
     report_md = out_dir / "bead_attribution_report.md"
-    plot_png = out_dir / "plots" / "bead_attribution.png"
+    plot_png = (
+        out_dir / "bead_attribution.png"
+        if (args.all or out_dir.name == "plots")
+        else out_dir / "plots" / "bead_attribution.png"
+    )
 
     write_summary_csv(summary_csv, bead_rows)
     write_report_md(
