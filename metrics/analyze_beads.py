@@ -35,6 +35,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import datetime
 import logging
@@ -57,7 +58,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from metrics.fe_config import FE_DIR, apply_work_dir_override, discover_work_dirs, get_martini_params_dir, load_config
-from smartini.solver import read_delta_f_types
+from smartini.nonbonded import get_bead_types, read_delta_f_types
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.beads")
@@ -744,6 +745,244 @@ def plot_attribution_dashboard(
     plt.close(fig)
 
 
+def plot_additive_parity(
+    out_path: Path,
+    records: list[MolRecord],
+    title: Optional[str] = None,
+) -> None:
+    """Plot additive bead-sum ΔG (Σ ΔG_M3) vs. experimental ΔG in the FE parity style."""
+    valid = [r for r in records if math.isfinite(r.add_dg) and math.isfinite(r.exp_dg)]
+    if not valid:
+        return
+
+    exp = np.array([r.exp_dg for r in valid], dtype=float)
+    add = np.array([r.add_dg for r in valid], dtype=float)
+    datasets = [r.dataset for r in valid]
+
+    fig, ax = plt.subplots(figsize=(6.2, 5.8), dpi=200)
+    lo = min(float(np.min(exp)), float(np.min(add))) - 4.0
+    hi = max(float(np.max(exp)), float(np.max(add))) + 4.0
+    xs = np.linspace(lo, hi, 100)
+    ax.plot(xs, xs, "k--", lw=1.2, label="y = x", zorder=1)
+    ax.fill_between(xs, xs - 4.0, xs + 4.0, color="gray", alpha=0.14, label="±4 kJ/mol", zorder=0)
+
+    palette = [PURPLE, "#e66101", "#1b9e77", "#3b76b8", "#d95f02", "#7570b3"]
+    uniq_ds = sorted(set(datasets))
+    for idx, ds in enumerate(uniq_ds):
+        mask = np.array([d == ds for d in datasets])
+        ax.scatter(
+            exp[mask],
+            add[mask],
+            s=30,
+            color=palette[idx % len(palette)],
+            edgecolors="white",
+            linewidths=0.4,
+            alpha=0.88,
+            label=f"{ds} (n={int(np.sum(mask))})",
+            zorder=3,
+        )
+
+    diff = add - exp
+    mae = float(np.mean(np.abs(diff)))
+    rmse = float(np.sqrt(np.mean(diff ** 2)))
+    bias = float(np.mean(diff))
+    if len(exp) >= 2 and np.std(exp) > 0 and np.std(add) > 0:
+        r_p = float(np.asarray(stats.pearsonr(exp, add)[0]))
+        r2 = r_p ** 2
+        rho = float(np.asarray(stats.spearmanr(exp, add)[0]))
+        slope, intercept = np.polyfit(exp, add, 1)
+        fit_xs = np.linspace(float(np.min(exp)), float(np.max(exp)), 50)
+        ax.plot(fit_xs, slope * fit_xs + intercept, color=DARK_PURPLE, lw=1.3, zorder=2)
+        stats_txt = (
+            f"n = {len(exp)}\n"
+            f"RMSE = {rmse:.2f} kJ/mol\n"
+            f"MAE = {mae:.2f} kJ/mol\n"
+            f"Bias = {bias:+.2f} kJ/mol\n"
+            f"R² = {r2:.3f}\n"
+            f"ρ = {rho:.3f}"
+        )
+    else:
+        stats_txt = (
+            f"n = {len(exp)}\n"
+            f"RMSE = {rmse:.2f} kJ/mol\n"
+            f"MAE = {mae:.2f} kJ/mol\n"
+            f"Bias = {bias:+.2f} kJ/mol"
+        )
+
+    ax.text(
+        0.04,
+        0.96,
+        stats_txt,
+        transform=ax.transAxes,
+        va="top",
+        ha="left",
+        fontsize=9.5,
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor="#cccccc", alpha=0.92),
+    )
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("Experimental ΔG (kJ/mol)", fontsize=10.5, fontweight="bold")
+    ax.set_ylabel("Additive Σ ΔG_M3(bead) (kJ/mol)", fontsize=10.5, fontweight="bold")
+    ax.set_title(
+        title or "Octanol–Water Transfer Free Energy: Tabulated Bead Sum vs. Experimental",
+        fontsize=10.8,
+        fontweight="bold",
+        pad=10,
+    )
+    ax.legend(loc="lower right", frameon=True, facecolor="white", framealpha=0.9, fontsize=8.5)
+    ax.tick_params(direction="in", top=True, right=True, length=4)
+    ax.grid(alpha=0.25)
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def reassign_records_with_nonbonded(
+    records: list[MolRecord],
+    work_dirs: list[Path],
+    delta_f_map: dict[str, float],
+) -> tuple[list[MolRecord], int, int]:
+    """Re-type existing heavy-atom mappings using current ``smartini.nonbonded`` rules.
+
+    Runs completely offline without MD or re-partitioning, updating each
+    record's ``beads``, ``add_dg``, and additive-shifted ``calc_dg`` so rules in
+    ``smartini/nonbonded.py`` can be benchmarked in seconds.
+    """
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from smartini.solver import CG_molecule
+
+    wd_by_name = {wd.name: wd for wd in work_dirs}
+    ds_smiles: dict[tuple[str, str], str] = {}
+    for wd in work_dirs:
+        csv_path = REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv"
+        if csv_path.is_file():
+            with open(csv_path, "r", newline="", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    mid = (row.get("mol_id") or "").strip()
+                    if mid and row.get("smiles"):
+                        ds_smiles[(wd.name, mid)] = row["smiles"].strip()
+
+    logp_file = str((REPO_ROOT / "smartini" / "logP_smi_extended.dat").resolve())
+    nb_logger = logging.getLogger("smartini.nonbonded")
+    prev_level = nb_logger.level
+    updated: list[MolRecord] = []
+    n_mols_changed = 0
+    n_beads_changed = 0
+
+    for rec in records:
+        wd = wd_by_name.get(rec.dataset)
+        if wd is None:
+            updated.append(rec)
+            continue
+        itp_path = _find_mol_itp(wd, rec.mol_id)
+        if itp_path is None:
+            updated.append(rec)
+            continue
+
+        aa_mapping = None
+        itp_smiles = None
+        for line in itp_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("; Mapping:"):
+                aa_mapping = ast.literal_eval(line.split(":", 1)[1].strip())
+            elif line.startswith("; SMILES code"):
+                itp_smiles = line.split(":", 1)[1].strip()
+        if not aa_mapping:
+            updated.append(rec)
+            continue
+
+        mol_dir = wd / "molecules" / rec.mol_id
+        sdf_path = mol_dir / f"{rec.mol_id}.sdf"
+        mol = None
+        if sdf_path.is_file():
+            suppl = Chem.SDMolSupplier(str(sdf_path))
+            if suppl and suppl[0] is not None:
+                mol = Chem.Mol(suppl[0])
+                Chem.SanitizeMol(mol)
+                mol = Chem.AddHs(mol, addCoords=True)
+        if mol is None:
+            smi = ds_smiles.get((rec.dataset, rec.mol_id)) or itp_smiles
+            if smi:
+                mol = Chem.MolFromSmiles(smi)
+                if mol is not None:
+                    mol = Chem.AddHs(mol)
+        if mol is None:
+            updated.append(rec)
+            continue
+
+        if mol.GetNumConformers() == 0:
+            AllChem.Compute2DCoords(mol)
+            conf = mol.GetConformer()
+            for idx in range(mol.GetNumAtoms()):
+                p = conf.GetAtomPosition(idx)
+                conf.SetAtomPosition(idx, (float(idx) * 1.1234567, p.y, p.z))
+
+        ha_mapping = [
+            [idx for idx in bead if idx < mol.GetNumAtoms() and mol.GetAtomWithIdx(idx).GetAtomicNum() > 1]
+            for bead in aa_mapping
+        ]
+        if any(not b for b in ha_mapping):
+            updated.append(rec)
+            continue
+
+        feats = CG_molecule._factory.GetFeaturesForMol(mol)
+        hbonda = sorted({i for f in feats if f.GetFamily() == "Acceptor" for i in f.GetAtomIds()})
+        hbondd = sorted({i for f in feats if f.GetFamily() == "Donor" for i in f.GetAtomIds()})
+
+        nb_logger.setLevel(logging.WARNING)
+        try:
+            new_bts, new_smis, new_anames, _ = get_bead_types(
+                ha_mapping,
+                mol,
+                hbonda,
+                hbondd,
+                logp_file=logp_file,
+                allow_web=False,
+            )
+        except Exception as exc:
+            logger.warning("[%s:%s] Reassign failed (%s); keeping original beads", rec.dataset, rec.mol_id, exc)
+            updated.append(rec)
+            continue
+        finally:
+            nb_logger.setLevel(prev_level)
+
+        if len(new_bts) != len(rec.beads):
+            updated.append(rec)
+            continue
+
+        mol_changed = 0
+        new_beads: list[BeadEntry] = []
+        for old_b, bt, smi, aname in zip(rec.beads, new_bts, new_smis, new_anames):
+            if bt != old_b.bead_type:
+                mol_changed += 1
+            new_beads.append(BeadEntry(bead_type=bt, atom_names=aname, fragment_smiles=smi, logp_origin="nonbonded"))
+
+        if mol_changed:
+            n_mols_changed += 1
+            n_beads_changed += mol_changed
+
+        add_vals = [delta_f_map[b.bead_type] for b in new_beads if b.bead_type in delta_f_map]
+        new_add_dg = float(sum(add_vals)) if len(add_vals) == len(new_beads) else float("nan")
+        delta_add = (new_add_dg - rec.add_dg) if (math.isfinite(new_add_dg) and math.isfinite(rec.add_dg)) else 0.0
+        new_calc_dg = rec.calc_dg + delta_add
+        updated.append(
+            MolRecord(
+                dataset=rec.dataset,
+                mol_id=rec.mol_id,
+                name=rec.name,
+                exp_dg=rec.exp_dg,
+                calc_dg=new_calc_dg,
+                err_dg=new_calc_dg - rec.exp_dg,
+                add_dg=new_add_dg,
+                beads=new_beads,
+            )
+        )
+
+    return updated, n_mols_changed, n_beads_changed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="SMartini bead-type error attribution dashboard.")
     parser.add_argument("--config", type=Path, default=None, help="Path to metrics/config.yaml")
@@ -769,6 +1008,11 @@ def main() -> None:
     parser.add_argument("--ridge-alpha", type=float, default=2.0, help="Ridge L2 regularization strength (default: 2.0)")
     parser.add_argument("--n-boot", type=int, default=400, help="Bootstrap resamples for 95%% CIs (default: 400)")
     parser.add_argument("--min-count", type=int, default=3, help="Minimum bead occurrences shown in tables/plots (default: 3)")
+    parser.add_argument(
+        "--reassign",
+        action="store_true",
+        help="Re-assign bead types offline using current smartini/nonbonded.py rules on saved ITP mappings",
+    )
     args = parser.parse_args()
 
     if args.all and args.work_dirs:
@@ -807,6 +1051,40 @@ def main() -> None:
         logger.error("No completed FE molecules with ITPs found in %s", work_dirs)
         sys.exit(1)
 
+    if args.reassign:
+        before_add = compute_additivity_summary(records)
+        records, n_mols_chg, n_beads_chg = reassign_records_with_nonbonded(records, work_dirs, delta_f_map)
+        after_add = compute_additivity_summary(records)
+        logger.info(
+            "Reassigned with smartini/nonbonded.py: %d beads changed across %d/%d molecules",
+            n_beads_chg,
+            n_mols_chg,
+            len(records),
+        )
+        if before_add.get("n", 0) >= 2 and after_add.get("n", 0) >= 2:
+            logger.info(
+                "Additive (Σ ΔG_M3 vs Exp): R² %.3f -> %.3f | MAE %.2f -> %.2f | RMSE %.2f -> %.2f | Bias %+.2f -> %+.2f",
+                before_add["r2_add_exp"],
+                after_add["r2_add_exp"],
+                before_add["mae_add_exp"],
+                after_add["mae_add_exp"],
+                before_add["rmse_add_exp"],
+                after_add["rmse_add_exp"],
+                before_add["bias_add_exp"],
+                after_add["bias_add_exp"],
+            )
+            logger.info(
+                "Predicted FE (ΔG_FE + ΔΔG_add vs Exp): R² %.3f -> %.3f | MAE %.2f -> %.2f | RMSE %.2f -> %.2f | Bias %+.2f -> %+.2f",
+                before_add["r2_fe_exp"],
+                after_add["r2_fe_exp"],
+                before_add["mae_fe_exp"],
+                after_add["mae_fe_exp"],
+                before_add["rmse_fe_exp"],
+                after_add["rmse_fe_exp"],
+                before_add["bias_fe_exp"],
+                after_add["bias_fe_exp"],
+            )
+
     bead_rows = compute_bead_stats(records, alpha=args.ridge_alpha, n_boot=args.n_boot)
     pair_rows = compute_fragment_pair_stats(records, alpha=args.ridge_alpha, n_boot=args.n_boot)
     add_summary = compute_additivity_summary(records)
@@ -817,11 +1095,9 @@ def main() -> None:
 
     summary_csv = out_dir / "bead_attribution_summary.csv"
     report_md = out_dir / "bead_attribution_report.md"
-    plot_png = (
-        out_dir / "bead_attribution.png"
-        if (args.all or out_dir.name == "plots")
-        else out_dir / "plots" / "bead_attribution.png"
-    )
+    plot_dir = out_dir if (args.all or out_dir.name == "plots") else (out_dir / "plots")
+    plot_png = plot_dir / "bead_attribution.png"
+    parity_png = plot_dir / "bead_additive_parity.png"
 
     write_summary_csv(summary_csv, bead_rows)
     write_report_md(
@@ -842,10 +1118,17 @@ def main() -> None:
         pair_rows=pair_rows,
         min_count=args.min_count,
     )
+    parity_title = (
+        "Octanol–Water ΔG: Tabulated Bead Sum vs. Experimental (Reassigned via nonbonded.py)"
+        if args.reassign
+        else None
+    )
+    plot_additive_parity(parity_png, records=records, title=parity_title)
 
     logger.info("Wrote %s", summary_csv)
     logger.info("Wrote %s", report_md)
     logger.info("Wrote %s", plot_png)
+    logger.info("Wrote %s", parity_png)
     if add_summary.get("n", 0) >= 2:
         logger.info(
             "Additivity check (n=%d): FE vs Exp R²=%.3f (MAE=%.2f), Add vs Exp R²=%.3f (MAE=%.2f), Add vs FE R²=%.3f (MAE=%.2f)",
