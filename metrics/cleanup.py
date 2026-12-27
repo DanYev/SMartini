@@ -25,16 +25,24 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import FEConfig, apply_work_dir_override, clear_failure, load_config
+from metrics.fe_config import (
+    FAILED_JSON_NAME,
+    FEConfig,
+    apply_work_dir_override,
+    load_config,
+    refresh_failed_csv,
+)
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.cleanup")
@@ -208,6 +216,18 @@ def main() -> None:
         action="store_true",
         help="Preview files/directories that would be deleted without modifying disk",
     )
+    parser.add_argument(
+        "--sizes",
+        action="store_true",
+        help="Compute total disk size before deleting (slower on parallel filesystems)",
+    )
+    parser.add_argument(
+        "-j",
+        "--workers",
+        type=int,
+        default=16,
+        help="Parallel deletion threads (default: 16)",
+    )
     args = parser.parse_args()
 
     cfg = apply_work_dir_override(load_config(args.config), args.work_dir)
@@ -232,17 +252,17 @@ def main() -> None:
 
     n_dirs = sum(1 for p in paths if p.is_dir() and not p.is_symlink())
     n_files = len(paths) - n_dirs
-    total_bytes = sum(_path_size(p) for p in paths)
+    size_str = f" ({_fmt_bytes(sum(_path_size(p) for p in paths))})" if args.sizes else ""
 
     scope = f"mols={args.mols}" if args.mols else "all molecules + summaries/plots"
     logger.info(
-        "Cleanup target=%s | work_dir=%s | scope=%s | matched=%d dirs, %d files (%s)",
+        "Cleanup target=%s | work_dir=%s | scope=%s | matched=%d dirs, %d files%s",
         ",".join(sorted(target_set)),
         cfg.work_dir,
         scope,
         n_dirs,
         n_files,
-        _fmt_bytes(total_bytes),
+        size_str,
     )
 
     if not paths:
@@ -258,23 +278,44 @@ def main() -> None:
             logger.info("  [DRY-RUN] ... and %d more entries", len(paths) - 40)
         return
 
-    removed = 0
-    for p in paths:
+    def _delete_one(p: Path) -> int:
         if not p.exists() and not p.is_symlink():
-            continue
+            return 0
         if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
+            shutil.rmtree(p, ignore_errors=False)
         else:
-            p.unlink()
-        removed += 1
+            p.unlink(missing_ok=True)
+        return 1
 
+    max_workers = max(1, min(args.workers, len(paths)))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        removed = sum(pool.map(_delete_one, paths))
+
+    # Clear matching failed.json entries in one pass, then refresh failed.csv once
+    prefixes_by_mol: dict[str, list[str]] = {}
     for mid, prefix in failure_clears:
-        clear_failure(cfg, mid, step_prefix=prefix)
+        prefixes_by_mol.setdefault(mid, []).append(prefix)
+
+    cleared_any = False
+    for mid, prefixes in prefixes_by_mol.items():
+        fail_path = cfg.molecules_dir / mid / FAILED_JSON_NAME
+        if not fail_path.exists():
+            continue
+        try:
+            step = str(json.loads(fail_path.read_text(encoding="utf-8")).get("failed_step", ""))
+        except Exception:
+            step = ""
+        if any(step.startswith(pref) for pref in prefixes):
+            fail_path.unlink(missing_ok=True)
+            cleared_any = True
+
+    if cleared_any:
+        refresh_failed_csv(cfg, audit_disk=False)
 
     logger.info(
-        "Removed %d entries (%s) from %s.",
+        "Removed %d entries%s from %s.",
         removed,
-        _fmt_bytes(total_bytes),
+        size_str,
         cfg.work_dir,
     )
 
