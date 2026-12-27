@@ -110,7 +110,7 @@ def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) ->
         "subset": row.get("subset", ""),
         "input_type": input_type,
         "smiles": row.get("smiles", ""),
-        "exp_logp": float(row["exp_logp"]),
+        "exp_logp": float(row["exp_logp"]) if row.get("exp_logp") not in (None, "") else None,
         "heavy_atoms": int(row["heavy_atoms"]),
         "size_bin": row.get("size_bin", ""),
         "status": "ok",

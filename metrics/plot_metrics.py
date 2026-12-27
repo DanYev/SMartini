@@ -151,8 +151,10 @@ def draw_panel_b_fe(
     for r in fe_rows:
         if "exp_dg_ow" in r and r["exp_dg_ow"] != "":
             exp_val = float(r["exp_dg_ow"])
-        else:
+        elif r.get("exp_logp") not in (None, ""):
             exp_val = float(r["exp_logp"]) * rt_ln10
+        else:
+            continue
 
         ow_col = f"dg_ow_{estimator}"
         wo_col = f"dg_wo_{estimator}"

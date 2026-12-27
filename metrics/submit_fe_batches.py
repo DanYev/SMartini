@@ -295,7 +295,7 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Submit Martini 3 FE calculations to SLURM in batches (default n=5)."
+        description="Submit Martini 3 FE calculations to SLURM in batches (default n=3)."
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")

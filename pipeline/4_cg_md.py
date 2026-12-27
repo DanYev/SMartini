@@ -113,7 +113,7 @@ def setup(sysdir, sysname):
         raise FileNotFoundError(f"Missing solvent structure file: {solvent}")
 
     with cd(root):
-        gmx("editconf", f=solupdb, o=solupdb, d="1.0", bt="cubic")
+        gmx("editconf", f=solupdb, o=solupdb, d="1.5", bt="cubic")
         gmx("solvate", cp=solupdb, cs=solvent, p=systop, o=syspdb, radius="0.17")
         if (mdpdir / "ions.mdp").exists():
             gmx("grompp", f=mdpdir / "ions.mdp", c=syspdb, p=systop, o="ions.tpr")

@@ -857,7 +857,11 @@ def analyze_and_cache_molecule(
 
     temp = w_res["temperature"]
     rt_ln10 = GAS_CONSTANT_KJ * temp * math.log(10.0)
-    exp_logp = float(row["exp_logp"])
+    raw_exp = row.get("exp_logp")
+    if raw_exp in (None, ""):
+        logger.info("[%s] No experimental logP in manifest; skipping exp comparison summary.", mol_id)
+        return None, legs
+    exp_logp = float(raw_exp)
     exp_dg_ow = exp_logp * rt_ln10
 
     # Consensus average across TI, BAR, and MBAR:
