@@ -18,8 +18,8 @@ Usage:
     # Delete FE data only for specific molecules
     python metrics/cleanup.py fe --mols XBZ 4NIAN
 
-    # Also remove matching SLURM logs (fe_* / sasa_*)
-    python metrics/cleanup.py all --include-logs
+    # Keep SLURM logs when cleaning (logs are removed by default)
+    python metrics/cleanup.py all --keep-logs
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def _collect_targets(
     cfg: FEConfig,
     targets: set[str],
     mol_ids: list[str] | None = None,
-    include_logs: bool = False,
+    keep_logs: bool = False,
 ) -> tuple[list[Path], list[tuple[str, str]]]:
     """Return ``(paths_to_delete, failure_prefixes_to_clear)``."""
     work_dir = cfg.work_dir
@@ -161,13 +161,16 @@ def _collect_targets(
                 if p.exists():
                     paths.append(p)
 
-        if include_logs:
+        if not keep_logs:
             slurm_dir = work_dir / "slurm_logs"
             if slurm_dir.is_dir():
-                if "fe" in targets:
-                    paths.extend(sorted(slurm_dir.glob("fe_*")))
-                if "sasa" in targets:
-                    paths.extend(sorted(slurm_dir.glob("sasa_*")))
+                if targets == {"fe", "sasa", "wass"}:
+                    paths.extend(sorted(slurm_dir.iterdir()))
+                else:
+                    if "fe" in targets:
+                        paths.extend(sorted(slurm_dir.glob("fe_*")))
+                    if "sasa" in targets:
+                        paths.extend(sorted(slurm_dir.glob("sasa_*")))
 
     # Deduplicate preserving order
     seen: set[Path] = set()
@@ -206,9 +209,9 @@ def main() -> None:
         help="Only clean per-molecule data for these mol_ids (preserves top-level summaries)",
     )
     parser.add_argument(
-        "--include-logs",
+        "--keep-logs",
         action="store_true",
-        help="Also delete matching SLURM logs (slurm_logs/fe_* and/or sasa_*)",
+        help="Keep SLURM logs under slurm_logs/ (by default matching SLURM logs are deleted)",
     )
     parser.add_argument(
         "-n",
@@ -247,7 +250,7 @@ def main() -> None:
         cfg,
         targets=target_set,
         mol_ids=args.mols,
-        include_logs=args.include_logs,
+        keep_logs=args.keep_logs,
     )
 
     n_dirs = sum(1 for p in paths if p.is_dir() and not p.is_symlink())

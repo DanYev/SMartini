@@ -92,7 +92,7 @@ Deletes selected metric caches, directories, summaries, and plots while preservi
 python metrics/cleanup.py all --dry-run
 python metrics/cleanup.py fe --work-dir metrics/mad
 python metrics/cleanup.py sasa wass --work-dir metrics/test_set
-python metrics/cleanup.py all --work-dir metrics/test_set_1 --include-logs
+python metrics/cleanup.py all -w metrics/test_set_1
 ```
 
 ## Thermodynamic Cycle Sign Convention
