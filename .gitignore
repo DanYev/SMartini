@@ -1,7 +1,8 @@
+analysis/
 ligands/
 output/
+pdf/
 protein_systems/
-analysis/
 slurm*
 systems/
 tmp/
