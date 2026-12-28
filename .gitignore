@@ -124,3 +124,5 @@ training/models/
 mdout.mdp
 \#*\#
 step*.pdb
+
+paper/

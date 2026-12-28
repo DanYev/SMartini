@@ -311,7 +311,7 @@ def main() -> None:
     )
     parser.add_argument("--config", type=str, default=None, help="Path to metrics/config.yaml")
     parser.add_argument("-w", "--work-dir", type=str, default=None, help="Override work_dir (e.g. metrics/mad or mad; auto-matches datasets/<name>/<name>.csv)")
-    parser.add_argument("-n", "--batch-size", type=int, default=3, help="Molecules per SLURM job (default: 3)")
+    parser.add_argument("-n", "--batch-size", type=int, default=2, help="Molecules per SLURM job (default: 2)")
     parser.add_argument("--subset", type=str, default=None, choices=["smiles_sized", "sdf_random"])
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")
