@@ -217,9 +217,11 @@ def load_work_dir_records(
     delta_f_map: dict[str, float],
 ) -> list[MolRecord]:
     """Load FE results and corresponding CG bead lists for one benchmark directory."""
-    fe_csv = work_dir / "fe_summary.csv"
+    fe_csv = work_dir / "csv" / "fe_summary.csv"
     if not fe_csv.exists():
-        logger.warning("Missing %s; skipping %s", fe_csv, work_dir)
+        fe_csv = work_dir / "fe_summary.csv"
+    if not fe_csv.exists():
+        logger.warning("Missing %s; skipping %s", work_dir / "csv" / "fe_summary.csv", work_dir)
         return []
 
     records: list[MolRecord] = []
@@ -1095,7 +1097,7 @@ def main() -> None:
     expert_map = parse_expert_mad_itp(expert_itp)
     mad_cmp = compute_mad_expert_comparison(records, expert_map, delta_f_map)
 
-    summary_csv = out_dir / "bead_attribution_summary.csv"
+    summary_csv = out_dir / "csv" / "bead_attribution_summary.csv"
     report_md = out_dir / "bead_attribution_report.md"
     plot_dir = out_dir if (args.all or out_dir.name == "plots") else (out_dir / "plots")
     plot_png = plot_dir / "bead_attribution.png"

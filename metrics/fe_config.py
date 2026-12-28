@@ -99,6 +99,10 @@ class FEConfig:
         return self.work_dir
 
     @property
+    def csv_dir(self) -> Path:
+        return self.results_dir / "csv"
+
+    @property
     def octanol_box_path(self) -> Path:
         name = "wet_octanol_box.gro" if self.octanol_mode == "wet" else "dry_octanol_box.gro"
         return self.solvents_dir / name

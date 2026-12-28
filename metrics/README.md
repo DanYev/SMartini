@@ -36,7 +36,7 @@ python metrics/submit_fit_batches.py --dry-run --require-aamd --skip-completed
 # Submit fitting batches (Boltzmann inversion + 3 CG-MD refinement cycles, matching martinize_ligand.sh)
 python metrics/submit_fit_batches.py --require-aamd --skip-completed
 ```
-Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`, caches per-molecule bonded Wasserstein distances (`<MOL_ID>/wasserstein.json`), and refreshes `metrics/work/wasserstein_{summary,terms}.csv` and `wasserstein_report.md` (can also be computed standalone via `python metrics/calc_wasserstein.py`).
+Produces AA-fitted `<MOL_ID>.itp` inside `metrics/work/molecules/<MOL_ID>/`, caches per-molecule bonded Wasserstein distances (`<MOL_ID>/wasserstein.json`), and refreshes `metrics/work/csv/wasserstein_{summary,terms}.csv` and `metrics/work/wasserstein_report.md` (can also be computed standalone via `python metrics/calc_wasserstein.py`).
 
 *(Alternatively, for quick initial-CG-only runs without AA fitting, `python metrics/free_energy/1_cg_molecules.py` and `python metrics/free_energy/2_setup_fe.py` still work standalone.)*
 
@@ -56,23 +56,28 @@ python metrics/free_energy/3_run_fe.py --mode local --mols SMI006
 ```bash
 python metrics/free_energy/4_analyze_fe.py --gmx-bar
 ```
-Writes `fe_legs.csv`, `fe_summary.csv`, `fe_report.md`, and plots (`plots/fe_octanol_parity.png`, `plots/estimator_comparison.png`, `plots/error_by_size.png`, and per-molecule `plots/dhdl_profiles/<MOL_ID>_dhdl.png`) to `metrics/work/`.
+Writes `csv/fe_legs.csv`, `csv/fe_summary.csv`, `fe_report.md`, and plots (`plots/fe_octanol_parity.png`, `plots/estimator_comparison.png`, `plots/error_by_size.png`, and per-molecule `plots/dhdl_profiles/<MOL_ID>_dhdl.png`) to `metrics/work/`.
 
-### 5. Compute All-Atom vs. CG SASA (in batches of 20 or locally)
+### 5. Compute All-Atom vs. CG SASA & Bonded Wasserstein (in batches of 20 or locally)
 ```bash
-# Preview SLURM batches of n=20 (default: 1 CPU, 2G RAM, 01:00:00 on htc)
-python metrics/submit_sasa_batches.py --dry-run --require-traj --skip-completed
+# Preview SLURM batches of n=20 (runs both sasa + wass; skips completed by default)
+python metrics/submit_metrics_batches.py --dry-run --require-traj
 
-# Submit SASA batches of 20 (each batch caches <MOL_ID>/sasa.json & atomically merges summary)
-python metrics/submit_sasa_batches.py --require-traj --skip-completed
+# Submit batches of 20 (default: 1 CPU, 2G RAM, 01:00:00 on htc)
+python metrics/submit_metrics_batches.py --require-traj
 
-# Or merge cached per-molecule sasa.json files manually
-python metrics/submit_sasa_batches.py --merge
+# Run only one metric (sasa or wass)
+python metrics/submit_metrics_batches.py --metrics wass -n 20
+python metrics/submit_metrics_batches.py --metrics sasa --max-frames 0 --cg-probe 0.191 --force
 
-# Or run directly without SLURM (default probe 0.14 nm; pass --cg-probe 0.191 for Auto-MartiniM3)
+# Or merge cached per-molecule JSON files manually
+python metrics/submit_metrics_batches.py --merge
+
+# Or run standalone without SLURM
 python metrics/calc_sasa.py --max-frames 200
+python metrics/calc_wasserstein.py
 ```
-Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc}`, and `<MOL_ID>.itp` under `metrics/work/molecules/`, and writes `sasa_summary.csv` and `sasa_report.md` to `metrics/work/`.
+Reads `aa_md/{topology.pdb,samples.xtc}`, `cg_md/mdrun/{topology.pdb,samples.xtc}`, `internal_coords.pkl`, and `<MOL_ID>.itp` under `metrics/work/molecules/`, and writes `csv/sasa_summary.csv`, `sasa_report.md`, `csv/wasserstein_{summary,terms}.csv`, and `wasserstein_report.md` to `metrics/work/`.
 
 ### 6. Generate combined metrics plots (SASA, Octanol–Water $\Delta G$, & Bonded Wasserstein)
 ```bash

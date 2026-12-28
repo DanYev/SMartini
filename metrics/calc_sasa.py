@@ -335,7 +335,8 @@ def write_sasa_outputs(results: list[dict[str, Any]], out_csv: Path) -> tuple[Pa
     os.replace(tmp_csv, out_csv)
 
     report_md = build_sasa_report(results)
-    report_path = out_csv.with_name("sasa_report.md")
+    report_dir = out_csv.parent.parent if out_csv.parent.name == "csv" else out_csv.parent
+    report_path = report_dir / "sasa_report.md"
     _atomic_write_text(report_path, report_md)
     return out_csv, report_path, report_md
 
@@ -346,7 +347,7 @@ def merge_cached_sasa(
     mol_ids: list[str] | None = None,
     out_csv: Path | None = None,
 ) -> tuple[list[dict[str, Any]], Path | None, Path | None, str]:
-    target_csv = out_csv or (cfg.results_dir / "sasa_summary.csv")
+    target_csv = out_csv or (cfg.csv_dir / "sasa_summary.csv")
     with file_lock(target_csv.with_name(".sasa_merge.lock")):
         manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
         results: list[dict[str, Any]] = []
@@ -401,7 +402,7 @@ def main() -> None:
     except FileNotFoundError as exc:
         logger.error("%s", exc)
         sys.exit(1)
-    out_csv = Path(args.out_csv) if args.out_csv else (cfg.results_dir / "sasa_summary.csv")
+    out_csv = Path(args.out_csv) if args.out_csv else (cfg.csv_dir / "sasa_summary.csv")
 
     if args.merge:
         results, csv_path, report_path, report_md = merge_cached_sasa(

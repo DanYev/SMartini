@@ -119,10 +119,14 @@ def _collect_targets(
                 paths.append(p)
             failure_clears.append((mid, "wass"))
 
+    csv_dir = work_dir / "csv"
     # Work-dir merged summaries, reports, and plots (only when not scoped to specific --mols)
     if not mol_ids:
         if "fe" in targets:
             fe_top = [
+                csv_dir / "fe_summary.csv",
+                csv_dir / "fe_legs.csv",
+                csv_dir / "bead_attribution_summary.csv",
                 work_dir / "fe_summary.csv",
                 work_dir / "fe_legs.csv",
                 work_dir / "fe_report.md",
@@ -139,6 +143,7 @@ def _collect_targets(
             paths.extend(p for p in fe_top if p.exists())
         if "sasa" in targets:
             sasa_top = [
+                csv_dir / "sasa_summary.csv",
                 work_dir / "sasa_summary.csv",
                 work_dir / "sasa_report.md",
                 plots_dir / "metrics_A_sasa.png",
@@ -146,6 +151,8 @@ def _collect_targets(
             paths.extend(p for p in sasa_top if p.exists())
         if "wass" in targets:
             wass_top = [
+                csv_dir / "wasserstein_summary.csv",
+                csv_dir / "wasserstein_terms.csv",
                 work_dir / "wasserstein_summary.csv",
                 work_dir / "wasserstein_terms.csv",
                 work_dir / "wasserstein_report.md",

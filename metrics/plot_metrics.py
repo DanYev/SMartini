@@ -63,10 +63,17 @@ def _load_csv_rows(path: Path, dataset: str = "") -> list[dict[str, str]]:
     return rows
 
 
+def _resolve_metrics_csv(work_dir: Path, filename: str) -> Path:
+    in_csv = work_dir / "csv" / filename
+    if in_csv.exists():
+        return in_csv
+    return work_dir / filename
+
+
 def _load_combined_csv_rows(work_dirs: list[Path], filename: str) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for wd in work_dirs:
-        rows.extend(_load_csv_rows(wd / filename, dataset=wd.name))
+        rows.extend(_load_csv_rows(_resolve_metrics_csv(wd, filename), dataset=wd.name))
     return rows
 
 
@@ -429,10 +436,10 @@ def main() -> None:
         except FileNotFoundError as exc:
             logger.error("%s", exc)
             sys.exit(1)
-        sasa_csv = Path(args.sasa_csv) if args.sasa_csv else (cfg.results_dir / "sasa_summary.csv")
-        fe_csv = Path(args.fe_csv) if args.fe_csv else (cfg.results_dir / "fe_summary.csv")
-        wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else (cfg.results_dir / "wasserstein_terms.csv")
-        wass_sum_csv = Path(args.wass_summary_csv) if args.wass_summary_csv else (cfg.results_dir / "wasserstein_summary.csv")
+        sasa_csv = Path(args.sasa_csv) if args.sasa_csv else _resolve_metrics_csv(cfg.results_dir, "sasa_summary.csv")
+        fe_csv = Path(args.fe_csv) if args.fe_csv else _resolve_metrics_csv(cfg.results_dir, "fe_summary.csv")
+        wass_terms_csv = Path(args.wass_terms_csv) if args.wass_terms_csv else _resolve_metrics_csv(cfg.results_dir, "wasserstein_terms.csv")
+        wass_sum_csv = Path(args.wass_summary_csv) if args.wass_summary_csv else _resolve_metrics_csv(cfg.results_dir, "wasserstein_summary.csv")
         plots_dir = Path(args.out_dir) if args.out_dir else (cfg.results_dir / "plots")
         plots_dir.mkdir(parents=True, exist_ok=True)
 

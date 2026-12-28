@@ -942,10 +942,11 @@ def write_fe_outputs(
     sort_by: str = "mol_id",
 ) -> str:
     cfg.results_dir.mkdir(parents=True, exist_ok=True)
+    cfg.csv_dir.mkdir(parents=True, exist_ok=True)
     plots_dir = cfg.results_dir / "plots"
 
     if leg_rows:
-        leg_csv = cfg.results_dir / "fe_legs.csv"
+        leg_csv = cfg.csv_dir / "fe_legs.csv"
         tmp_leg = leg_csv.with_name(f".{leg_csv.name}.{os.getpid()}.tmp")
         with open(tmp_leg, "w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(leg_rows[0].keys()))
@@ -956,7 +957,7 @@ def write_fe_outputs(
 
     report_md = ""
     if summary_rows:
-        sum_csv = cfg.results_dir / "fe_summary.csv"
+        sum_csv = cfg.csv_dir / "fe_summary.csv"
         tmp_sum = sum_csv.with_name(f".{sum_csv.name}.{os.getpid()}.tmp")
         with open(tmp_sum, "w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(summary_rows[0].keys()))

@@ -317,8 +317,10 @@ def write_wasserstein_outputs(
     out_dir: Path,
 ) -> tuple[Path, Path, Path, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    csv_dir = out_dir / "csv"
+    csv_dir.mkdir(parents=True, exist_ok=True)
 
-    sum_csv = out_dir / "wasserstein_summary.csv"
+    sum_csv = csv_dir / "wasserstein_summary.csv"
     tmp_sum = sum_csv.with_name(f".{sum_csv.name}.{os.getpid()}.tmp")
     with open(tmp_sum, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=WASS_SUMMARY_FIELDS, extrasaction="ignore")
@@ -327,7 +329,7 @@ def write_wasserstein_outputs(
             writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in WASS_SUMMARY_FIELDS})
     os.replace(tmp_sum, sum_csv)
 
-    terms_csv = out_dir / "wasserstein_terms.csv"
+    terms_csv = csv_dir / "wasserstein_terms.csv"
     tmp_terms = terms_csv.with_name(f".{terms_csv.name}.{os.getpid()}.tmp")
     with open(tmp_terms, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=["mol_id", "subset", "term_type", "wasserstein"])
