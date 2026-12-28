@@ -11,7 +11,10 @@ Configuration is layered, lowest priority first:
 Expected inputs by default:
 - Required SDF: <systems_dir>/<MOLNAME>/<MOLNAME>.sdf
 
-Set ``SM_MOLNAME`` to choose the molecule name.
+Set ``SM_MOLNAME`` to choose the molecule name. Set ``md_base_dir`` (or
+``SM_MD_BASE_DIR``) to mirror heavy MD directories (``aa_md/``, ``cg_md/``)
+under an alternate base path (e.g. ``/scratch/<user>/smartini``) while keeping
+lightweight inputs, topologies, and caches inside ``systems_dir``.
 """
 
 from __future__ import annotations
@@ -21,6 +24,53 @@ import yaml
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+_DISABLED_PATH_STRINGS = frozenset({"", "none", "null", "off", "false"})
+
+
+def normalize_optional_path(value: Any) -> Optional[Path]:
+    """Convert a YAML/env path value to an expanded ``Path``, or ``None`` if disabled."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if raw.lower() in _DISABLED_PATH_STRINGS:
+        return None
+    return Path(raw).expanduser()
+
+
+def resolve_md_dir(local_dir: str | Path, md_base_dir: Optional[str | Path]) -> Path:
+    """Mirror ``local_dir`` under ``md_base_dir`` when configured.
+
+    When ``md_base_dir`` is unset/disabled, returns ``Path(local_dir)`` unchanged.
+    Paths inside ``REPO_ROOT`` keep their repo-relative layout under ``md_base_dir``
+    (e.g. ``examples/ANP`` -> ``<md_base_dir>/examples/ANP``). Paths already inside
+    ``md_base_dir`` are returned as-is to avoid double prefixing. External paths
+    outside ``REPO_ROOT`` are mirrored under ``md_base_dir`` relative to ``$HOME``
+    when possible, or with their leading root stripped otherwise.
+    """
+    local_path = Path(local_dir)
+    base = normalize_optional_path(md_base_dir)
+    if base is None:
+        return local_path
+
+    base_resolved = base.resolve()
+    repo_resolved = REPO_ROOT.resolve()
+    abs_local = (
+        local_path.resolve()
+        if local_path.is_absolute()
+        else (repo_resolved / local_path).resolve()
+    )
+
+    if abs_local.is_relative_to(base_resolved):
+        return abs_local
+    if abs_local.is_relative_to(repo_resolved):
+        return base / abs_local.relative_to(repo_resolved)
+
+    home_resolved = Path.home().resolve()
+    if abs_local.is_relative_to(home_resolved):
+        return base / abs_local.relative_to(home_resolved)
+    return base / Path(*abs_local.parts[1:])
 
 @dataclass()
 class SMConfig:
@@ -44,14 +94,16 @@ class SMConfig:
     # Working folders
     # ============================================================================
     systems_dir: Path = Path("examples")
+    md_base_dir: Optional[Path] = None
     wdir: Path = systems_dir / molname
     mol_dir: Path = wdir
+    md_wdir: Path = wdir
     aa_sysname: str = "aa_md"
     cg_sysname: str = "cg_md"
     cg_runname: str = "mdrun"
     gmx_callable: str = "gmx"
-    aa_dir: Path = wdir / aa_sysname
-    cg_dir: Path = wdir / cg_sysname
+    aa_dir: Path = md_wdir / aa_sysname
+    cg_dir: Path = md_wdir / cg_sysname
 
     # ============================================================================
     # AA MD settings (All-Atom Molecular Dynamics)
@@ -149,12 +201,14 @@ def _load_overrides(path: Path) -> dict[str, Any]:
 
 
 def _apply_overrides(cfg: SMConfig, overrides: dict[str, Any]) -> SMConfig:
-    path_fields = {"systems_dir", "", "wdir", "mol_dir", "aa_dir", "cg_dir"}
+    path_fields = {"systems_dir", "md_base_dir", "wdir", "mol_dir", "md_wdir", "aa_dir", "cg_dir"}
     for key, value in overrides.items():
         if not hasattr(cfg, key):
             raise ValueError(f"Unknown config key in YAML: {key}")
-        if key in path_fields and value is not None:
-            value = Path(value)
+        if key == "md_base_dir":
+            value = normalize_optional_path(value)
+        elif key in path_fields and value is not None:
+            value = Path(value).expanduser()
         setattr(cfg, key, value)
     return cfg
 
@@ -162,8 +216,9 @@ def _apply_overrides(cfg: SMConfig, overrides: dict[str, Any]) -> SMConfig:
 def _refresh_paths(cfg: SMConfig) -> SMConfig:
     cfg.wdir = cfg.systems_dir / cfg.molname
     cfg.mol_dir = cfg.wdir
-    cfg.aa_dir = cfg.wdir / cfg.aa_sysname
-    cfg.cg_dir = cfg.wdir / cfg.cg_sysname
+    cfg.md_wdir = resolve_md_dir(cfg.wdir, cfg.md_base_dir)
+    cfg.aa_dir = cfg.md_wdir / cfg.aa_sysname
+    cfg.cg_dir = cfg.md_wdir / cfg.cg_sysname
     return cfg
 
 
@@ -188,7 +243,11 @@ def load_config() -> SMConfig:
     if env_molname:
         cfg.molname = env_molname
 
-    # 5. Optional environment overrides for selecting a trained GNN bead optimizer.
+    # 5. Optional environment override for mirroring heavy MD directories.
+    if "SM_MD_BASE_DIR" in os.environ:
+        cfg.md_base_dir = normalize_optional_path(os.environ["SM_MD_BASE_DIR"])
+
+    # 6. Optional environment overrides for selecting a trained GNN bead optimizer.
     if "SM_BEAD_GNN_MODEL" in os.environ:
         raw_gnn = os.environ["SM_BEAD_GNN_MODEL"].strip()
         cfg.bead_gnn_model = None if raw_gnn.lower() in ("", "none", "off", "false", "null") else raw_gnn

@@ -69,6 +69,7 @@ def run_pipeline(base_config: Path):
         env = os.environ.copy()
         env.pop("SM_BEAD_GNN_MODEL", None)
         env.pop("SM_BEAD_GNN_MAX_STEP", None)
+        env.pop("SM_MD_BASE_DIR", None)
         env.update(
             {
                 "SM_MOLNAME": molname,

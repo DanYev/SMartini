@@ -40,14 +40,15 @@ echo "  SLURM_JOB_NAME: ${SLURM_JOB_NAME:-}" >&2
 echo "  HOSTNAME: ${HOSTNAME:-}" >&2
 echo "  SM_MOLNAME: ${SM_MOLNAME}" >&2
 echo "  SM_CONFIG_YML: ${SM_CONFIG_YML:-}" >&2
+echo "  SM_MD_BASE_DIR: ${SM_MD_BASE_DIR:-}" >&2
 
 nsteps=200000
 nruns=3
 
-# python pipeline/1_aa_md.py
-# python pipeline/2_preprocess_ligand.py
-# python pipeline/3_gen_cg_topo.py
-# python pipeline/4_boltz_inv.py plot
+python pipeline/1_aa_md.py
+python pipeline/2_preprocess_ligand.py
+python pipeline/3_gen_cg_topo.py
+python pipeline/4_boltz_inv.py plot
 for i in $(seq 1 $nruns); do
 	echo "Running CG MD simulation run $i of $nruns" >&2
 	python pipeline/5_cg_md.py nsteps $nsteps # 10000 steps for 100 ps 100 samples

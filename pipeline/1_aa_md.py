@@ -75,6 +75,7 @@ def process_to_ff() -> None:
     """
     logger.info("Setting up AA system")
     logger.info("Working directory: %s", wdir)
+    logger.info("AA MD directory: %s", aa_dir)
     logger.info("Processing ligand: %s", ligand_name)
     aa_dir.mkdir(parents=True, exist_ok=True)
     input_file = ensure_ligand_sdf(wdir, ligand_name, smiles=CFG.smiles)
