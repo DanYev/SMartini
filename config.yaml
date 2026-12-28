@@ -44,7 +44,7 @@ bead_gnn_max_step: null
 # -----------------------------------------------------------------------------
 # The code assumes setup similar to the one in examples
 systems_dir: examples              # wdir/mol_dir are derived from this; aa_dir/cg_dir mirror under md_base_dir if set
-md_base_dir: null                  # Optional base dir for heavy MD outputs (aa_md/, cg_md/); e.g. /scratch/dyangali/smartini (override via SM_MD_BASE_DIR)
+md_base_dir: null                  # Optional base dir for heavy MD outputs (aa_md/, cg_md/); e.g. /scratch/<user>/smartini (override via SM_MD_BASE_DIR)
 aa_sysname: aa_md
 cg_sysname: cg_md
 cg_runname: mdrun

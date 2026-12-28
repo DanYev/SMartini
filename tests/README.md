@@ -25,13 +25,13 @@
 Use the `smartini` environment:
 
 ```bash
-/home/dyangali/.conda/envs/smartini/bin/python -m pytest tests -v
+python -m pytest tests -v
 ```
 
 Run a single molecule or section with `-k`:
 
 ```bash
-/home/dyangali/.conda/envs/smartini/bin/python -m pytest tests -k "CLA-atoms"
+python -m pytest tests -k "CLA-atoms"
 ```
 
 ## How comparison works

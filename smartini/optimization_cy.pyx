@@ -4,7 +4,7 @@
 # cython: nonecheck=False
 # cython: cdivision=True
 
-"""Cython-accelerated helpers for hot loops in `auto_martiniM3.optimization`.
+"""Cython-accelerated helpers for hot loops in `smartini.optimization`.
 
 This module provides high-performance Cython implementations for the CG bead 
 trial filtering and energy evaluation stages of coarse-graining. It uses 
