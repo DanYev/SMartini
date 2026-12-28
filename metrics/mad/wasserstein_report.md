@@ -1,11 +1,11 @@
 # SMartini Bonded Fitting Wasserstein Distance Report
 
-Compounds: **89** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is better)
+Compounds: **88** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is better)
 
-- **Bonds**: n=91, median=0.0284, mean=0.0342, IQR=[0.0202, 0.0451]
-- **Constraints**: n=292, median=0.1104, mean=0.1099, IQR=[0.1035, 0.1155]
-- **Angles**: n=198, median=0.0017, mean=0.0106, IQR=[0.0008, 0.0087]
-- **Dihedrals**: n=263, median=0.0075, mean=0.0295, IQR=[0.0032, 0.0304]
+- **Bonds**: n=90, median=0.0284, mean=0.0338, IQR=[0.0200, 0.0449]
+- **Constraints**: n=289, median=0.1104, mean=0.1098, IQR=[0.1035, 0.1156]
+- **Angles**: n=196, median=0.0017, mean=0.0084, IQR=[0.0008, 0.0082]
+- **Dihedrals**: n=261, median=0.0075, mean=0.0253, IQR=[0.0031, 0.0292]
 
 | ID    | Name                   | HA | Bonds (n) | Angles (n) | Dihedrals (n) | Bond W₁ | Angle W₁ | Dih W₁ |
 | ----- | ---------------------- | --: | --------: | ---------: | ------------: | ------: | -------: | -----: |
@@ -76,7 +76,6 @@ Compounds: **89** | Normalised 1D Wasserstein distance in `[0, 1]` (lower is bet
 | THPH  | Thiophenol             |  7 |         2 |          0 |             0 |  0.0339 |        — |      — |
 | THT   | Tetrahydrothiophene    |  5 |         0 |          0 |             0 |       — |        — |      — |
 | TOLU  | Toluene                |  7 |         0 |          0 |             0 |       — |        — |      — |
-| XBZ   | Anisole                |  8 |         1 |          2 |             2 |  0.0710 |   0.2207 | 0.5751 |
 | 2T    | 2,2'-Bithiophene       | 10 |         1 |          4 |             8 |  0.0472 |   0.0013 | 0.0102 |
 | ANTH  | Anthracene             | 14 |         0 |         12 |            14 |       — |   0.0014 | 0.0180 |
 | BZIM  | Benzimidazole          |  9 |         1 |          1 |             1 |  0.0165 |   0.0034 | 0.0097 |
