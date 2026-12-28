@@ -4,3 +4,6 @@
 [submodule "training"]
 	path = training
 	url = git@github.com:DanYev/smartini_training.git
+[submodule "paper"]
+	path = paper
+	url = git@github.com:DanYev/smartini-paper.git
