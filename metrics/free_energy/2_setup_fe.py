@@ -86,7 +86,35 @@ def _has_unsupported_fe_bonded(itp_path: Path) -> bool:
     return False
 
 
-def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
+def _fe_angle_reaches_linearity(
+    fe_funct: int,
+    theta0_deg: float,
+    fe_k: float,
+    temperature: float = 300.0,
+    cutoff_deg: float = 165.0,
+    wall_deg: float = 175.0,
+    min_barrier_kj: float = 15.0,
+) -> bool:
+    """Return True if an FE-converted angle (funct=1 or 2) can thermally reach 0/180 deg."""
+    if theta0_deg >= cutoff_deg or theta0_deg <= 180.0 - cutoff_deg:
+        return True
+    kT = 0.008314462618 * float(temperature)
+    if fe_funct == 1:
+        sigma_deg = math.degrees(math.sqrt(kT / max(float(fe_k), 1e-9)))
+        return (theta0_deg + 3.0 * sigma_deg >= cutoff_deg) or (
+            theta0_deg - 3.0 * sigma_deg <= 180.0 - cutoff_deg
+        )
+    if fe_funct == 2:
+        c0 = math.cos(math.radians(theta0_deg))
+        for w in (wall_deg, 180.0 - wall_deg):
+            cw = math.cos(math.radians(w))
+            if 0.5 * float(fe_k) * ((cw - c0) ** 2) < min_barrier_kj:
+                return True
+        return False
+    return False
+
+
+def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int, int]:
     """Copy solute ITP for GROMACS FE, converting unsupported funct=10/11 bonded types.
 
     GROMACS ``couple-moltype`` free-energy calculations abort on ``F_RESTRANGLES``
@@ -97,14 +125,20 @@ def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
     - Angle funct=10 (ReB: 0.5*k*(cos(t)-cos(t0))^2/sin^2(t)) ->
       funct=2 (G96: 0.5*(k/sin^2(t0))*(cos(t)-cos(t0))^2) for t0 in [15, 165] deg,
       or funct=1 (harmonic: 0.5*k*(t-t0)^2) for near-linear angles.
-    - Dihedral funct=11 (CBT: k*sin^3(t1)*sin^3(t2)*sum_{n=0}^4 a_n cos^n(phi)) ->
-      funct=3 (Ryckaert-Bellemans: sum_{n=0}^5 C_n (-cos(phi))^n) with
-      C_n = (-1)^n * k * sin^3(t1_0) * sin^3(t2_0) * a_n (n=0..4), C_5 = 0.
+    - Dihedral funct=11 (CBT: k*sin^3(t1)*sin^3(t2)*sum_{n=0}^4 a_n cos^n(phi)):
+      dropped if either flanking FE angle can thermally reach 0/180 deg (since
+      funct=3 RB lacks CBT's sin^3 damping and hits a 1/sin(theta) singularity);
+      otherwise converted to funct=3 (Ryckaert-Bellemans).
+    - Dihedral funct=9/1/3: dropped in the FE copy if either flanking FE angle
+      can thermally reach 0/180 deg (prevents mu=inf / do_pairs SIGSEGV; safe
+      for solvation FE because ``couple-intramol = no`` cancels intramolecular
+      bonded energies identically between lambda=0 and lambda=1).
     """
     lines = src_itp.read_text(encoding="utf-8").splitlines()
 
-    # Pass 1: collect equilibrium angles (deg) keyed by unordered (i, j, k) with central atom j
+    # Pass 1: collect FE-converted angle parameters keyed by unordered (i, j, k)
     angle_eq_deg: dict[tuple[int, int, int], float] = {}
+    angle_fe_params: dict[tuple[int, int, int], tuple[int, float, float]] = {}
     sec = ""
     for line in lines:
         code = line.split(";", 1)[0].strip()
@@ -115,19 +149,39 @@ def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
             continue
         if sec == "angles":
             parts = code.split()
-            if len(parts) >= 5:
+            if len(parts) >= 6:
                 try:
                     ai, aj, ak = int(parts[0]), int(parts[1]), int(parts[2])
+                    afunct = int(parts[3])
                     theta0 = float(parts[4])
+                    fc = float(parts[5])
                     angle_eq_deg[(ai, aj, ak)] = theta0
                     angle_eq_deg[(ak, aj, ai)] = theta0
+                    if afunct == 10:
+                        sin2 = math.sin(math.radians(theta0)) ** 2
+                        if sin2 >= 0.067:
+                            fe_pair = (2, theta0, fc / sin2)
+                        else:
+                            fe_pair = (1, theta0, fc)
+                    else:
+                        fe_pair = (afunct, theta0, fc)
+                    angle_fe_params[(ai, aj, ak)] = fe_pair
+                    angle_fe_params[(ak, aj, ai)] = fe_pair
                 except ValueError:
                     pass
 
-    # Pass 2: rewrite funct=10 angles and funct=11 dihedrals
+    def _flanking_is_linear(ai: int, aj: int, ak: int, al: int) -> bool:
+        for triplet in ((ai, aj, ak), (aj, ak, al)):
+            params = angle_fe_params.get(triplet)
+            if params is not None and _fe_angle_reaches_linearity(*params):
+                return True
+        return False
+
+    # Pass 2: rewrite funct=10 angles and funct=11/singular dihedrals
     out_lines: list[str] = []
     n_reb_conv = 0
     n_cbt_conv = 0
+    n_dih_dropped = 0
     sec = ""
     for line in lines:
         if ";" in line:
@@ -165,6 +219,10 @@ def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
 
         if sec == "dihedrals" and len(parts) >= 11 and parts[4] == "11":
             ai, aj, ak, al = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+            if _flanking_is_linear(ai, aj, ak, al):
+                out_lines.append(f"; fe_dropped_linear_cbt11: {line.strip()}")
+                n_dih_dropped += 1
+                continue
             k_phi = float(parts[5])
             a_coeffs = [float(parts[6 + n]) for n in range(5)]
             t1 = angle_eq_deg.get((ai, aj, ak), 109.5)
@@ -178,10 +236,17 @@ def _sanitize_itp_for_fe(src_itp: Path, dst_itp: Path) -> tuple[int, int]:
             n_cbt_conv += 1
             continue
 
+        if sec == "dihedrals" and len(parts) >= 7 and parts[4] in ("1", "3", "9"):
+            ai, aj, ak, al = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+            if _flanking_is_linear(ai, aj, ak, al):
+                out_lines.append(f"; fe_dropped_linear_dih{parts[4]}: {line.strip()}")
+                n_dih_dropped += 1
+                continue
+
         out_lines.append(line)
 
     dst_itp.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-    return n_reb_conv, n_cbt_conv
+    return n_reb_conv, n_cbt_conv, n_dih_dropped
 
 
 def _ensure_min_cubic_box(gro_path: Path, min_box_nm: float) -> float:
@@ -260,17 +325,19 @@ def setup_leg(
         except Exception:
             logger.info("[%s/%s] Already set up (%s)", mol_id, solvent, leg_dir)
             return leg_dir
+    elif force and leg_dir.exists():
+        shutil.rmtree(leg_dir)
 
     leg_dir.mkdir(parents=True, exist_ok=True)
     topdir = leg_dir / "topol"
     ff_files = copy_martini_ff(topdir)
 
     solute_itp_dst = topdir / f"solute_{mol_id}.itp"
-    n_reb, n_cbt = _sanitize_itp_for_fe(itp_src, solute_itp_dst)
-    if n_reb or n_cbt:
+    n_reb, n_cbt, n_drop = _sanitize_itp_for_fe(itp_src, solute_itp_dst)
+    if n_reb or n_cbt or n_drop:
         logger.info(
-            "[%s/%s] Converted FE-unsupported bonded terms in solute copy: %d ReB(10->2/1), %d CBT(11->3)",
-            mol_id, solvent, n_reb, n_cbt,
+            "[%s/%s] Sanitized FE solute copy: %d ReB(10->2/1), %d CBT(11->3), %d linear-prone dihedrals dropped",
+            mol_id, solvent, n_reb, n_cbt, n_drop,
         )
     shutil.copy2(pdb_src, leg_dir / "solute_in.pdb")
     shutil.copy2(solvent_box, leg_dir / solvent_box.name)
