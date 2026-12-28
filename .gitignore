@@ -16,8 +16,9 @@ tmp/
 *.pkl
 aa*.png
 *.png
-!doc/metrics_overview.png
+!doc/fig_metrics_overview.png
 !doc/fig_benchmark_comparison.png
+!doc/fig_runtime_scaling.png
 
 # ---- Python ----
 __pycache__/
