@@ -80,8 +80,12 @@ class SMConfig:
     temperature: float = 300.0
     bond_k_lower: float = 2000.0
     bond_k_upper: float = 50000.0
+    lincs_max_rho: float = 0.85  # Max LINCS coupling-matrix spectral radius; demote constraints to bonds above this
     angle_k_lower: float = 3.0
     angle_k_upper: float = 2000.0
+    reb_k_lower: float = 25.0  # Minimum safe force constant (kJ/mol) for funct=10 restricted-bending angles
+    reb_barrier_kj: float = 20.0  # Minimum ReB barrier (kJ/mol) at reb_wall_deg to prevent 1/sin^3 blow-up
+    reb_wall_deg: float = 170.0  # Angular wall (deg) for ReB stability check
     dihedral_k_lower: float = 0.0
     dihedral_k_upper: float = 1000.0
     ill_defined_angle_cutoff: float = 160.0

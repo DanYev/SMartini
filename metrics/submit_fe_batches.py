@@ -209,10 +209,15 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
     mol_ids = [r["mol_id"] for r in rows]
     if args.require_fitted:
         before = len(mol_ids)
-        mol_ids = [m for m in mol_ids if (cfg.molecules_dir / m / f"{m}.itp").exists()]
-        logger.info("Filtered to %d/%d molecules with AA-fitted <MOL>.itp.", len(mol_ids), before)
+        mol_ids = [
+            m
+            for m in mol_ids
+            if (cfg.molecules_dir / m / f"{m}.itp").exists()
+            and (cfg.molecules_dir / m / "fit_done.json").exists()
+        ]
+        logger.info("Filtered to %d/%d molecules with completed bonded fit (fit_done.json + <MOL>.itp).", len(mol_ids), before)
         if not mol_ids:
-            logger.warning("No fitted <MOL>.itp files found yet. Run submit_fit_batches.py first.")
+            logger.warning("No completed fitted molecules found yet. Run submit_fit_batches.py first.")
             return
     if args.skip_completed:
         before = len(mol_ids)

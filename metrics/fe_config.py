@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -532,6 +533,27 @@ def _atomic_write_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+@contextmanager
+def file_lock(lock_path: Path):
+    """Advisory exclusive file lock to serialize shared summary merges across SLURM jobs."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as fh:
+        locked = False
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            locked = True
+        except OSError:
+            pass
+        try:
+            yield
+        finally:
+            if locked:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+
+
 def record_failure(cfg: FEConfig, mol_id: str, failed_step: str, error: str) -> Path:
     """Record a per-molecule failure marker and atomically refresh ``work/failed.csv``."""
     mol_dir = cfg.molecules_dir / mol_id
@@ -629,50 +651,51 @@ def _infer_disk_failure(mol_id: str, mol_dir: Path) -> dict[str, str] | None:
 
 def refresh_failed_csv(cfg: FEConfig, audit_disk: bool = False) -> tuple[list[dict[str, str]], Path]:
     """Collect per-molecule failures into ``<work_dir>/failed.csv`` atomically."""
-    manifest = load_test_set(cfg.set_csv)
-    rows: list[dict[str, str]] = []
-
-    for m in manifest:
-        mol_id = m["mol_id"]
-        mol_dir = cfg.molecules_dir / mol_id
-        fail_path = mol_dir / FAILED_JSON_NAME
-        rec: dict[str, str] | None = None
-        if fail_path.exists():
-            try:
-                data = json.loads(fail_path.read_text(encoding="utf-8"))
-                rec = {
-                    "mol_id": mol_id,
-                    "failed_step": str(data.get("failed_step", "")),
-                    "error": str(data.get("error", "")),
-                    "timestamp": str(data.get("timestamp", "")),
-                }
-            except Exception:
-                rec = {
-                    "mol_id": mol_id,
-                    "failed_step": "unknown",
-                    "error": "unreadable failed.json",
-                    "timestamp": "",
-                }
-        elif audit_disk:
-            rec = _infer_disk_failure(mol_id, mol_dir)
-
-        if rec is not None:
-            rows.append({
-                "mol_id": mol_id,
-                "subset": m.get("subset", ""),
-                "name": m.get("name", ""),
-                "failed_step": rec["failed_step"],
-                "error": rec["error"],
-                "timestamp": rec["timestamp"],
-            })
-
     out_csv = cfg.work_dir / "failed.csv"
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
-    fieldnames = ["mol_id", "subset", "name", "failed_step", "error", "timestamp"]
-    tmp = out_csv.with_name(f".{out_csv.name}.{os.getpid()}.tmp")
-    with open(tmp, "w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
-    os.replace(tmp, out_csv)
+    with file_lock(cfg.work_dir / ".failed_csv.lock"):
+        manifest = load_test_set(cfg.set_csv)
+        rows: list[dict[str, str]] = []
+
+        for m in manifest:
+            mol_id = m["mol_id"]
+            mol_dir = cfg.molecules_dir / mol_id
+            fail_path = mol_dir / FAILED_JSON_NAME
+            rec: dict[str, str] | None = None
+            if fail_path.exists():
+                try:
+                    data = json.loads(fail_path.read_text(encoding="utf-8"))
+                    rec = {
+                        "mol_id": mol_id,
+                        "failed_step": str(data.get("failed_step", "")),
+                        "error": str(data.get("error", "")),
+                        "timestamp": str(data.get("timestamp", "")),
+                    }
+                except Exception:
+                    rec = {
+                        "mol_id": mol_id,
+                        "failed_step": "unknown",
+                        "error": "unreadable failed.json",
+                        "timestamp": "",
+                    }
+            elif audit_disk:
+                rec = _infer_disk_failure(mol_id, mol_dir)
+
+            if rec is not None:
+                rows.append({
+                    "mol_id": mol_id,
+                    "subset": m.get("subset", ""),
+                    "name": m.get("name", ""),
+                    "failed_step": rec["failed_step"],
+                    "error": rec["error"],
+                    "timestamp": rec["timestamp"],
+                })
+
+        fieldnames = ["mol_id", "subset", "name", "failed_step", "error", "timestamp"]
+        tmp = out_csv.with_name(f".{out_csv.name}.{os.getpid()}.tmp")
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(tmp, out_csv)
     return rows, out_csv

@@ -61,6 +61,7 @@ from metrics.fe_config import (
     GAS_CONSTANT_KJ,
     _clean_mpi_env,
     apply_work_dir_override,
+    file_lock,
     load_config,
     load_test_set,
 )
@@ -983,28 +984,29 @@ def merge_cached_fe(
     sort_by: str = "mol_id",
 ) -> tuple[list[dict[str, Any]], str]:
     """Merge existing per-molecule ``fe_result.json`` files atomically into summary CSV/report."""
-    manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
-    summary_rows: list[dict[str, Any]] = []
-    leg_rows: list[dict[str, Any]] = []
-    for m in manifest:
-        cache_path = cfg.molecules_dir / m["mol_id"] / FE_CACHE_NAME
-        if not cache_path.exists():
-            continue
-        try:
-            cached = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        if cached.get("summary"):
-            summary_rows.append(cached["summary"])
-        for leg in cached.get("legs", []):
-            leg_rows.append(leg)
+    with file_lock(cfg.results_dir / ".fe_merge.lock"):
+        manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
+        summary_rows: list[dict[str, Any]] = []
+        leg_rows: list[dict[str, Any]] = []
+        for m in manifest:
+            cache_path = cfg.molecules_dir / m["mol_id"] / FE_CACHE_NAME
+            if not cache_path.exists():
+                continue
+            try:
+                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if cached.get("summary"):
+                summary_rows.append(cached["summary"])
+            for leg in cached.get("legs", []):
+                leg_rows.append(leg)
 
-    if not summary_rows and not leg_rows:
-        return [], ""
+        if not summary_rows and not leg_rows:
+            return [], ""
 
-    report_md = write_fe_outputs(
-        summary_rows, leg_rows, cfg, make_plots=make_plots, sort_by=sort_by,
-    )
+        report_md = write_fe_outputs(
+            summary_rows, leg_rows, cfg, make_plots=make_plots, sort_by=sort_by,
+        )
     return summary_rows, report_md
 
 

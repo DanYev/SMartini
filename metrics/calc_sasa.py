@@ -43,7 +43,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from metrics.fe_config import FEConfig, apply_work_dir_override, load_config, load_test_set, parse_itp_info
+from metrics.fe_config import FEConfig, apply_work_dir_override, file_lock, load_config, load_test_set, parse_itp_info
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.sasa")
@@ -346,33 +346,34 @@ def merge_cached_sasa(
     mol_ids: list[str] | None = None,
     out_csv: Path | None = None,
 ) -> tuple[list[dict[str, Any]], Path | None, Path | None, str]:
-    manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
-    results: list[dict[str, Any]] = []
-    for m in manifest:
-        mol_id = m["mol_id"]
-        cache_path = cfg.molecules_dir / mol_id / SASA_CACHE_NAME
-        if not cache_path.exists():
-            continue
-        try:
-            data = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            logger.warning("[%s] Ignoring unreadable %s: %s", mol_id, cache_path, exc)
-            continue
-        row = {
-            "mol_id": mol_id,
-            "subset": m.get("subset", ""),
-            "name": m.get("name", ""),
-            "heavy_atoms": int(m["heavy_atoms"]),
-            "size_bin": m.get("size_bin", ""),
-            **{k: data[k] for k in SASA_CSV_FIELDS[5:] if k in data},
-        }
-        results.append(row)
-
-    if not results:
-        return [], None, None, ""
-
     target_csv = out_csv or (cfg.results_dir / "sasa_summary.csv")
-    csv_path, report_path, report_md = write_sasa_outputs(results, target_csv)
+    with file_lock(target_csv.with_name(".sasa_merge.lock")):
+        manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
+        results: list[dict[str, Any]] = []
+        for m in manifest:
+            mol_id = m["mol_id"]
+            cache_path = cfg.molecules_dir / mol_id / SASA_CACHE_NAME
+            if not cache_path.exists():
+                continue
+            try:
+                data = json.loads(cache_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning("[%s] Ignoring unreadable %s: %s", mol_id, cache_path, exc)
+                continue
+            row = {
+                "mol_id": mol_id,
+                "subset": m.get("subset", ""),
+                "name": m.get("name", ""),
+                "heavy_atoms": int(m["heavy_atoms"]),
+                "size_bin": m.get("size_bin", ""),
+                **{k: data[k] for k in SASA_CSV_FIELDS[5:] if k in data},
+            }
+            results.append(row)
+
+        if not results:
+            return [], None, None, ""
+
+        csv_path, report_path, report_md = write_sasa_outputs(results, target_csv)
     return results, csv_path, report_path, report_md
 
 

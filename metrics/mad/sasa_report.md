@@ -1,6 +1,6 @@
 # SMartini vs. All-Atom SASA Report
 
-Compounds: **85** | R² = **0.959** | MAE = **0.152 nm²** | RMSE = **0.207 nm²** | Bias = **-0.141 nm²** | Mean |Rel Err| = **5.0%**
+Compounds: **88** | R² = **0.955** | MAE = **0.156 nm²** | RMSE = **0.211 nm²** | Bias = **-0.143 nm²** | Mean |Rel Err| = **5.2%**
 
 | ID    | Name                   | Subset         | HA | Beads | AA SASA (nm²) | CG SASA (nm²) | CG − AA (nm²) | Rel Err (%) |
 | ----- | ---------------------- | -------------- | --: | ----: | ------------: | ------------: | ------------: | ----------: |
@@ -21,6 +21,9 @@ Compounds: **85** | R² = **0.959** | MAE = **0.152 nm²** | RMSE = **0.207 nm²
 | BZDOL | 1,3-Benzenediol (Resor | mad_alessandri |  8 |     3 | 2.732 ± 0.015 | 2.836 ± 0.022 |        +0.104 |       +3.8% |
 | BZNI  | Benzonitrile           | mad_alessandri |  8 |     4 | 2.781 ± 0.014 | 2.771 ± 0.017 |        -0.011 |       -0.4% |
 | BZQU  | 1,4-Benzoquinone       | mad_alessandri |  8 |     4 | 2.640 ± 0.014 | 2.642 ± 0.006 |        +0.002 |       +0.1% |
+| BZTF  | Benzotrifluoride       | mad_alessandri | 10 |     4 | 2.977 ± 0.016 | 3.094 ± 0.024 |        +0.117 |       +3.9% |
+| CHEX  | Cyclohexane            | mad_alessandri |  6 |     3 | 2.695 ± 0.016 | 2.302 ± 0.002 |        -0.393 |      -14.6% |
+| CHEXE | Cyclohexene            | mad_alessandri |  6 |     3 | 2.639 ± 0.015 | 2.323 ± 0.001 |        -0.316 |      -12.0% |
 | CLBZ  | Chlorobenzene          | mad_alessandri |  7 |     3 | 2.691 ± 0.015 | 2.545 ± 0.001 |        -0.145 |       -5.4% |
 | CLPR  | Chlorpropham           | mad_alessandri | 14 |     5 | 4.337 ± 0.029 | 3.992 ± 0.072 |        -0.344 |       -7.9% |
 | CLTL  | 2-Chlorotoluene        | mad_alessandri |  8 |     4 | 2.941 ± 0.018 | 2.775 ± 0.013 |        -0.166 |       -5.6% |

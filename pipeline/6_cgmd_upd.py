@@ -25,6 +25,7 @@ from smartini.lpmath import (
     _fit_type11_to_target,
     circular_mean,
     wrap_to_180,
+    reb_min_k,
 )
 from smartini.plots import plot_internal_coordinates_overlay
 from smartini.config import CFG
@@ -255,9 +256,14 @@ def update_angles(topo, aa_internal: InternalCoords, cg_internal: InternalCoords
 
         delta = mu_aa - mu_cg
         alpha = CFG.alpha_max
+        angle_funct = int(updated[3])
         theta0_old = float(updated[4])
         theta0_new = float(theta0_old + alpha * delta)
-        theta0_new = float(np.clip(theta0_new, 0.0, 180.0))
+        if angle_funct == 10:
+            cutoff = float(CFG.ill_defined_angle_cutoff)
+            theta0_new = float(np.clip(theta0_new, 180.0 - cutoff + 1.0, cutoff - 1.0))
+        else:
+            theta0_new = float(np.clip(theta0_new, 0.0, 180.0))
         updated[4] = theta0_new
 
         k_new = _k_rescale(
@@ -265,8 +271,17 @@ def update_angles(topo, aa_internal: InternalCoords, cg_internal: InternalCoords
             sigma_target=sigma_aa,
             sigma_current=sigma_cg,
         )
-        k_new = min(float(k_new), CFG.angle_k_upper)
-        k_new = max(float(k_new), CFG.angle_k_lower)
+        k_lower = float(CFG.angle_k_lower)
+        if angle_funct == 10:
+            k_reb = reb_min_k(
+                theta0_new,
+                barrier_kj=float(CFG.reb_barrier_kj),
+                k_floor=float(CFG.reb_k_lower),
+                wall_deg=float(CFG.reb_wall_deg),
+            )
+            k_lower = max(k_lower, min(k_reb, float(CFG.angle_k_upper)))
+        k_new = min(float(k_new), float(CFG.angle_k_upper))
+        k_new = max(float(k_new), k_lower)
         updated[5] = k_new
 
         new_angles.append(updated)

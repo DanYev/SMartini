@@ -53,7 +53,7 @@ from smartini.lpmath import (
     wrap_to_180,
 )
 
-from metrics.fe_config import FEConfig, apply_work_dir_override, load_config, load_test_set
+from metrics.fe_config import FEConfig, apply_work_dir_override, file_lock, load_config, load_test_set
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s", force=True)
 logger = logging.getLogger("metrics.wasserstein")
@@ -346,51 +346,52 @@ def merge_cached_wasserstein(
     subset: str | None = None,
     mol_ids: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Path | None, Path | None, Path | None, str]:
-    manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
-    summary_rows: list[dict[str, Any]] = []
-    term_rows: list[dict[str, Any]] = []
+    with file_lock(cfg.results_dir / ".wasserstein_merge.lock"):
+        manifest = load_test_set(cfg.set_csv, subset=subset, mol_ids=mol_ids)
+        summary_rows: list[dict[str, Any]] = []
+        term_rows: list[dict[str, Any]] = []
 
-    for m in manifest:
-        mol_id = m["mol_id"]
-        cache_path = cfg.molecules_dir / mol_id / WASS_CACHE_NAME
-        if not cache_path.exists():
-            continue
-        try:
-            data = json.loads(cache_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            logger.warning("[%s] Ignoring unreadable %s: %s", mol_id, cache_path, exc)
-            continue
+        for m in manifest:
+            mol_id = m["mol_id"]
+            cache_path = cfg.molecules_dir / mol_id / WASS_CACHE_NAME
+            if not cache_path.exists():
+                continue
+            try:
+                data = json.loads(cache_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning("[%s] Ignoring unreadable %s: %s", mol_id, cache_path, exc)
+                continue
 
-        row = {
-            "mol_id": mol_id,
-            "subset": m.get("subset", ""),
-            "name": m.get("name", ""),
-            "heavy_atoms": int(m["heavy_atoms"]),
-            "size_bin": m.get("size_bin", ""),
-            **{k: data.get(k) for k in WASS_SUMMARY_FIELDS[5:]},
-        }
-        summary_rows.append(row)
+            row = {
+                "mol_id": mol_id,
+                "subset": m.get("subset", ""),
+                "name": m.get("name", ""),
+                "heavy_atoms": int(m["heavy_atoms"]),
+                "size_bin": m.get("size_bin", ""),
+                **{k: data.get(k) for k in WASS_SUMMARY_FIELDS[5:]},
+            }
+            summary_rows.append(row)
 
-        for ttype, key in [
-            ("bond", "bond_dists"),
-            ("constraint", "constraint_dists"),
-            ("angle", "angle_dists"),
-            ("dihedral", "dihedral_dists"),
-        ]:
-            for val in data.get(key, []):
-                term_rows.append({
-                    "mol_id": mol_id,
-                    "subset": m.get("subset", ""),
-                    "term_type": ttype,
-                    "wasserstein": val,
-                })
+            for ttype, key in [
+                ("bond", "bond_dists"),
+                ("constraint", "constraint_dists"),
+                ("angle", "angle_dists"),
+                ("dihedral", "dihedral_dists"),
+            ]:
+                for val in data.get(key, []):
+                    term_rows.append({
+                        "mol_id": mol_id,
+                        "subset": m.get("subset", ""),
+                        "term_type": ttype,
+                        "wasserstein": val,
+                    })
 
-    if not summary_rows:
-        return [], [], None, None, None, ""
+        if not summary_rows:
+            return [], [], None, None, None, ""
 
-    sum_csv, terms_csv, report_path, report_md = write_wasserstein_outputs(
-        summary_rows, term_rows, cfg.results_dir,
-    )
+        sum_csv, terms_csv, report_path, report_md = write_wasserstein_outputs(
+            summary_rows, term_rows, cfg.results_dir,
+        )
     return summary_rows, term_rows, sum_csv, terms_csv, report_path, report_md
 
 
