@@ -109,6 +109,12 @@ training/slurm_logs/
 training/pipeline_base_config.yaml
 training/cg_summary.csv
 training/failed.csv
+training/beads_dataset.jsonl
+training/bead_attribution_summary.csv
+training/fragment_pair_attribution.csv
+training/plots/
+training/graph_dataset.pt
+training/models/
 *.xtc
 *.trr
 *.edr
