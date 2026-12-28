@@ -40,6 +40,7 @@ dist/
 *.egg-info/
 .eggs/
 pip-wheel-metadata/
+smartini/_version.py
 
 # Unit test / coverage
 .pytest_cache/

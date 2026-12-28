@@ -5,6 +5,7 @@ dependencies:
  # --- Python & build ---
  - python=3.12
  - cython            # builds the .pyx extensions (optimization_cy, ligpar_cy)
+ - setuptools-scm    # derives package version from Git tags
 
  # --- Core MD / chemistry ---
  - openmm=8.6.*
