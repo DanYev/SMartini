@@ -10,11 +10,11 @@ in that batch (continuing past any individual molecule failure and skipping
 already-completed lambda windows).
 
 Usage:
-    # Preview batches without submitting
+    # Preview batches without submitting (skips completed by default)
     python metrics/submit_fe_batches.py --dry-run
 
     # Submit all fitted compounds in batches of 5 (20 SLURM jobs)
-    python metrics/submit_fe_batches.py --require-fitted --skip-completed
+    python metrics/submit_fe_batches.py --require-fitted
 
     # Custom batch size, subset, or SLURM wall time (htc max is 04:00:00; use --partition public for >4h)
     python metrics/submit_fe_batches.py -n 5 --subset smiles_sized --time 04:00:00
@@ -219,12 +219,12 @@ def submit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         if not mol_ids:
             logger.warning("No completed fitted molecules found yet. Run submit_fit_batches.py first.")
             return
-    if args.skip_completed:
+    if not args.force:
         before = len(mol_ids)
         mol_ids = [m for m in mol_ids if not _is_mol_completed(m, args.solvents, cfg)]
         logger.info("Skipping %d already-completed molecules (%d remaining).", before - len(mol_ids), len(mol_ids))
         if not mol_ids:
-            logger.info("All selected molecules are already complete.")
+            logger.info("All selected molecules are already complete. Use --force to recompute.")
             return
 
     batches = _chunked(mol_ids, args.batch_size)
@@ -324,7 +324,7 @@ def main() -> None:
         help="Solvent legs to run (default: water octanol)",
     )
     parser.add_argument("--require-fitted", action="store_true", help="Only include molecules with an AA-fitted <MOL>.itp")
-    parser.add_argument("--skip-completed", action="store_true", help="Skip molecules with finished legs")
+    parser.add_argument("--skip-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--eq-nsteps", type=int, default=None, help="Override EQ nsteps")
     parser.add_argument("--prod-nsteps", type=int, default=None, help="Override PROD nsteps")
     parser.add_argument("--ntomp", type=int, default=None, help="Override OpenMP threads per mdrun")

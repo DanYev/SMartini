@@ -17,11 +17,11 @@ Single-bead molecules (0 bonds/angles/dihedrals) have no bonded terms to fit;
 their ``<MOL>_initial.itp`` is copied directly to ``<MOL>.itp``.
 
 Usage:
-    # Preview fitting batches without submitting
-    python metrics/submit_fit_batches.py --dry-run --require-aamd --skip-completed
+    # Preview fitting batches without submitting (skips completed by default)
+    python metrics/submit_fit_batches.py --dry-run --require-aamd
 
     # Submit fitting batches of 5 (CPU-only on htc: 2 CPUs, 2G RAM, 04:00:00)
-    python metrics/submit_fit_batches.py --require-aamd --skip-completed
+    python metrics/submit_fit_batches.py --require-aamd
 
     # Customize refinement cycles / CG MD length / plotting
     python metrics/submit_fit_batches.py -n 5 --nruns 3 --cg-nsteps 200000 --plot
@@ -287,12 +287,12 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             logger.warning("No molecules have completed AA-MD outputs yet. Run submit_aamd_batches.py first.")
             return
 
-    if args.skip_completed:
+    if not args.force:
         before = len(mol_ids)
         mol_ids = [m for m in mol_ids if not _is_fit_completed(m, cfg)]
         logger.info("Skipping %d already-fitted molecules (%d remaining).", before - len(mol_ids), len(mol_ids))
         if not mol_ids:
-            logger.info("All selected molecules are already fitted.")
+            logger.info("All selected molecules are already fitted. Use --force to recompute.")
             return
 
     batches = _chunked(mol_ids, args.batch_size)
@@ -390,7 +390,7 @@ def main() -> None:
     parser.add_argument("--first-dt", type=float, default=0.005, help="Timestep in ps for cycle 1 CG MD (default: 0.005 = 5 fs; cycles 2+ use 10 fs)")
     parser.add_argument("--plot", action="store_true", help="Generate AA/CG internal-coordinate diagnostic plots")
     parser.add_argument("--require-aamd", action="store_true", help="Only include molecules with completed AA-MD outputs")
-    parser.add_argument("--skip-completed", action="store_true", help="Skip molecules that already finished fitting")
+    parser.add_argument("--skip-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ntomp", type=int, default=None, help="Override OpenMP threads for CG MD")
     parser.add_argument("--force", action="store_true", help="Re-run fitting even if fit_done.json exists")
     # SLURM overrides

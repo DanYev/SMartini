@@ -11,11 +11,11 @@ and atomically refreshes ``metrics/work/sasa_summary.csv`` and
 ``sasa_report.md``.
 
 Usage:
-    # Preview SASA batches of 20 without submitting
-    python metrics/submit_sasa_batches.py --dry-run --require-traj --skip-completed
+    # Preview SASA batches of 20 without submitting (skips completed by default)
+    python metrics/submit_sasa_batches.py --dry-run --require-traj
 
     # Submit SASA batches of 20 (default: 1 CPU, 2G RAM, 01:00:00 on htc)
-    python metrics/submit_sasa_batches.py --require-traj --skip-completed
+    python metrics/submit_sasa_batches.py --require-traj
 
     # Run all frames (no striding) with Auto-MartiniM3 CG probe (0.191 nm)
     python metrics/submit_sasa_batches.py -n 20 --max-frames 0 --cg-probe 0.191 --force
@@ -190,7 +190,7 @@ def submit_sasa_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             logger.warning("No molecules have completed AA & CG trajectories yet.")
             return
 
-    if args.skip_completed and not args.force:
+    if not args.force:
         before = len(mol_ids)
         mol_ids = [m for m in mol_ids if not _is_sasa_completed(m, cfg)]
         logger.info("Skipping %d molecules with cached %s (%d remaining).", before - len(mol_ids), SASA_CACHE_NAME, len(mol_ids))
@@ -285,7 +285,7 @@ def main() -> None:
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list")
     parser.add_argument("--limit", type=int, default=None, help="Max molecules to include")
     parser.add_argument("--require-traj", action="store_true", help="Only include molecules with both AA & CG trajectories")
-    parser.add_argument("--skip-completed", action="store_true", help="Skip molecules that already have sasa.json")
+    parser.add_argument("--skip-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--force", action="store_true", help="Recompute SASA even if sasa.json exists")
     # SASA options
     parser.add_argument("--aa-probe", type=float, default=0.14, help="Probe radius in nm for AA SASA (default: 0.14)")

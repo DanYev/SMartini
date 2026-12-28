@@ -12,11 +12,14 @@ Outputs live in ``<work_dir>/molecules/<MOL_ID>/`` so ``submit_fit_batches.py``
 (steps 2 -> 3 -> 4 -> 5/6 loop) and ``submit_fe_batches.py`` consume them directly.
 
 Usage:
-    # Preview GPU AA-MD batches without submitting
+    # Preview GPU AA-MD batches without submitting (skips completed by default)
     python metrics/submit_aamd_batches.py --dry-run
 
-    # Submit all 100 compounds in batches of 5 (20 GPU jobs on htc)
-    python metrics/submit_aamd_batches.py --skip-completed
+    # Submit all remaining compounds in batches of 5 (20 GPU jobs on htc)
+    python metrics/submit_aamd_batches.py
+
+    # Recompute even already-completed compounds
+    python metrics/submit_aamd_batches.py --force
 
     # Customize batch size, AA duration, or GPU request
     python metrics/submit_aamd_batches.py -n 5 --aa-ns 2.0 --gres gpu:1 --time 04:00:00
@@ -228,12 +231,12 @@ def submit_aamd_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         sys.exit(1)
 
     mol_ids = [r["mol_id"] for r in rows]
-    if args.skip_completed:
+    if not args.force:
         before = len(mol_ids)
         mol_ids = [m for m in mol_ids if not _is_aamd_completed(m, cfg)]
         logger.info("Skipping %d already-completed AA-MD molecules (%d remaining).", before - len(mol_ids), len(mol_ids))
         if not mol_ids:
-            logger.info("All selected molecules already have AA-MD outputs.")
+            logger.info("All selected molecules already have AA-MD outputs. Use --force to recompute.")
             return
 
     batches = _chunked(mol_ids, args.batch_size)
@@ -324,7 +327,7 @@ def main() -> None:
     parser.add_argument("--aa-ns", type=float, default=2.0, help="AA MD length in ns (default: 2.0 ns)")
     parser.add_argument("--aa-timestep-fs", type=float, default=2.0, help="AA MD timestep in fs (default: 2.0)")
     parser.add_argument("--aa-trj-nout", type=int, default=1000, help="AA XTC output stride in steps (default: 1000 = 2 ps -> 1000 frames/2 ns)")
-    parser.add_argument("--skip-completed", action="store_true", help="Skip molecules that already have AA-MD outputs")
+    parser.add_argument("--skip-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--force", action="store_true", help="Re-run even if outputs exist")
     # SLURM overrides
     parser.add_argument("--time", type=str, default=None, help="SLURM wall time (default: 04:00:00)")
