@@ -17,6 +17,7 @@ tmp/
 aa*.png
 *.png
 !doc/metrics_overview.png
+!doc/fig_benchmark_comparison.png
 
 # ---- Python ----
 __pycache__/
