@@ -19,11 +19,15 @@ Initial non-bonded term (bead type) assignment is based on AutoMartini M3 and th
 
 ![SMartini benchmark metrics](doc/metrics_overview.png)
 
-Across our neutral small-molecule benchmark set, SMartini substantially outperforms both Mapper and AutoMartini (see comparison in `doc`):
+Across our neutral small-molecule benchmark sets (`mad`, `test_set`, `mapper_2d`, and `mapper_bereau`), SMartini substantially outperforms both Mapper and AutoMartini (see direct comparison below):
 
-- **A — SASA:** Tight agreement between all-atom and SMartini solvent-accessible surface area (`n = 559`, `R² = 0.98`, `MAE = 0.25 nm²`).
-- **B — Octanol–Water Transfer Free Energy (ΔG):** Strong correlation with experimental ΔG (`n = 576`, `R² = 0.87`, `MAE = 3.19 kJ/mol`).
-- **C — Bonded Distributions (Normalized Wasserstein Distance, W₁):** Low AA-vs-CG mismatch across `n = 546` molecules — bonds median `0.025` (`n = 2003`, `7 > 0.20`), angles median `0.005` (`n = 3949`, `17 > 0.20`), and dihedrals median `0.021` (`n = 5403`, `619 > 0.20`). Violins are capped at `0.20` for readability; medians and counts reflect all terms.
+- **A — SASA:** Tight agreement between all-atom and SMartini solvent-accessible surface area (`n = 1,275`, `R² = 0.97`, `MAE = 0.23 nm²`).
+- **B — Octanol–Water Transfer Free Energy (ΔG):** Strong correlation with experimental ΔG (`n = 1,404`, `R² = 0.89`, `MAE = 2.66 kJ/mol`).
+- **C — Bonded Distributions (Normalized Wasserstein Distance, W₁):** Low AA-vs-CG mismatch across `n = 1,097` molecules — bonds median `0.025` (`n = 2,794`, `7 > 0.20`), angles median `0.005` (`n = 4,835`, `17 > 0.20`), and dihedrals median `0.018` (`n = 6,208`, `628 > 0.20`). Violins are capped at `0.20` for readability; medians and counts reflect all terms.
+
+![Direct benchmark comparison](doc/fig_benchmark_comparison.png)
+
+On the three shared literature benchmarks, SMartini achieves lower MAE and higher R² than published automated baselines: **MAD** (`MAE = 1.95 kJ/mol`, `R² = 0.89`, `n = 83`) vs. Auto-MartiniM3 (`2.33 kJ/mol`), Martini Mapper (`3.20 kJ/mol`, `R² = 0.71`), and Martini 3 Experts (`1.80 kJ/mol`); **Bereau** (`2.30 kJ/mol`, `R² = 0.90`, `n = 462`) vs. Martini Mapper (`4.22 kJ/mol`, `R² = 0.68`); and **2D** (`2.39 kJ/mol`, `R² = 0.80`, `n = 283`) vs. Martini Mapper (`3.63 kJ/mol`, `R² = 0.52`).
 
 There are definitely still outliers—particularly in flexible dihedrals and a handful of transfer free energies—and we are actively working on improving them. We will also be adding more metric evaluations as the benchmark grows.
 

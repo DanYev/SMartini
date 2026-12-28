@@ -27,8 +27,8 @@ Pipeline:
 
 # Use configuration from config.py
 ligand = CFG.molname
-sysdir = CFG.wdir
-outdir = CFG.mol_dir
+sysdir = CFG.md_wdir
+outdir = CFG.mol_dir.resolve()
 sysname = CFG.cg_sysname
 runname = CFG.cg_runname
 data_dir = Path(smartini.__file__).resolve().parent / "cgmd_params"
@@ -52,6 +52,7 @@ def setup(sysdir, sysname):
     root.mkdir(parents=True, exist_ok=True)
     topdir.mkdir(parents=True, exist_ok=True)
     mdpdir.mkdir(parents=True, exist_ok=True)
+    logger.info("CG MD directory: %s", root)
 
     if not data_dir.exists():
         raise FileNotFoundError(f"Missing cgmd_data directory: {data_dir}")
@@ -147,7 +148,7 @@ def setup(sysdir, sysname):
 def md_npt(sysdir, sysname, runname, nsteps=NSTEPS, dt=None):
     """Run CG energy minimization and production MD in GROMACS."""
     root = Path(sysdir).resolve() / sysname
-    rundir = root / "mdrun"
+    rundir = root / runname
     mdpdir = root / "mdp"    
     sysgro = root / "system.gro"
     systop = root / "system.top"
@@ -186,7 +187,7 @@ def md_npt(sysdir, sysname, runname, nsteps=NSTEPS, dt=None):
 def trjconv(sysdir, sysname, runname):
     """Extract aligned CG samples/topology from MD outputs and clean run directory."""
     root = Path(sysdir).resolve() / sysname
-    rundir = root / "mdrun"
+    rundir = root / runname
     sysndx = root / "system.ndx"
     with cd(rundir):
         gmx("convert-tpr", clinput=f"1\n", s="md.tpr", n=sysndx, o="topology.tpr")

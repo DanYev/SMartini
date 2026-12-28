@@ -40,6 +40,7 @@ echo "  SLURM_JOB_NAME: ${SLURM_JOB_NAME:-}" >&2
 echo "  HOSTNAME: ${HOSTNAME:-}" >&2
 echo "  SM_MOLNAME: ${SM_MOLNAME}" >&2
 echo "  SM_CONFIG_YML: ${SM_CONFIG_YML:-}" >&2
+echo "  SM_MD_BASE_DIR: ${SM_MD_BASE_DIR:-}" >&2
 
 nsteps=200000
 nruns=3
