@@ -174,6 +174,13 @@ def md_npt() -> None:
     system = _load_system_from_xml(system_xml)
     integrator = mm.LangevinMiddleIntegrator(0, CFG.aa_gamma / unit.picosecond, 1 * unit.femtosecond)
     simulation = app.Simulation(pdb.topology, system, integrator)
+    plat_name = simulation.context.getPlatform().getName()
+    logger.info("Active OpenMM platform: %s", plat_name)
+    if os.environ.get("SM_REQUIRE_GPU") == "1" and plat_name not in {"CUDA", "OpenCL"}:
+        raise RuntimeError(
+            f"SM_REQUIRE_GPU=1 is set, but OpenMM fell back to '{plat_name}' platform. "
+            "Refusing to run on CPU."
+        )
     simulation.context.setPositions(pdb.positions)
     reporters = _get_reporters(append=False, prefix="md")
 
