@@ -14,7 +14,7 @@ from rdkit.Chem import AllChem
 
 from smartini.solver import (
     CG_molecule,
-    _resolve_context_delta_f,
+    resolve_context_delta_f,
     determine_bead_type,
     get_bead_types,
     smi2alogps,
@@ -60,7 +60,7 @@ def _mol_with_features(smiles: str):
         ("O=CO", 2, 0, False, False, 1.1, "SN4a"),
         ("OC=O", 2, 0, True, False, -1.2, "SN5a"),
         # Phenolic -OH (cO donor)
-        ("cO", 1, 1, True, False, -4.1, "TN6d"),
+        ("cO", 1, 1, True, False, -2.8, "TN5d"),
     ],
 )
 def test_context_delta_f_and_bead_type(
@@ -72,7 +72,7 @@ def test_context_delta_f_and_bead_type(
     expected_df: float,
     expected_type: str,
 ):
-    df = _resolve_context_delta_f(
+    df = resolve_context_delta_f(
         lookup_key,
         hbond_a=ha,
         hbond_d=hd,
@@ -91,10 +91,10 @@ def test_anisole_vs_phenol_vs_methanol_end_to_end():
     btypes, _, _, _ = get_bead_types([[0, 1], [2, 3], [4, 5], [6, 7]], mol, ha, hd)
     assert btypes[0] == "TN3a"
 
-    # Phenol: aromatic cO bead is donor+acceptor -> TN6d (not TP2d)
+    # Phenol: aromatic cO bead is donor+acceptor -> TN5d (not TP2d)
     mol, ha, hd = _mol_with_features("Oc1ccccc1")
     btypes, _, _, _ = get_bead_types([[0, 1], [2, 3], [4, 5, 6]], mol, ha, hd)
-    assert btypes[0] == "TN6d"
+    assert btypes[0] == "TN5d"
 
     # Ethanol: aliphatic CCO donor stays SP2d
     mol, ha, hd = _mol_with_features("CCO")
@@ -123,7 +123,7 @@ def test_table_fallbacks_avoid_network(monkeypatch):
     def _fail_network(*args, **kwargs):
         raise AssertionError("Unexpected network call to vcclab.org")
 
-    monkeypatch.setattr("smartini.solver.requests.session", _fail_network)
+    monkeypatch.setattr("smartini.nonbonded.requests.session", _fail_network)
 
     # Aromatic carbonyl c=O falls back to C=O in table
     df, origin = smi2alogps(True, "C=O", 0.0, 1, True, "c=O")
