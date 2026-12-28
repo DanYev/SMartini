@@ -17,7 +17,7 @@ Initial non-bonded term (bead type) assignment is based on AutoMartini M3 and th
 
 ## Benchmark Results
 
-![SMartini benchmark metrics](doc/metrics_overview.png)
+![SMartini benchmark metrics](doc/fig_metrics_overview.png)
 
 Across our neutral small-molecule benchmark sets (`mad`, `test_set`, `mapper_2d`, and `mapper_bereau`), SMartini substantially outperforms both Mapper and AutoMartini (see direct comparison below):
 
