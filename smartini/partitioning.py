@@ -29,18 +29,30 @@ def sort_nested(lst):
     return sorted([sorted(sublist) for sublist in lst])
 
 
+def _canonicalize_ring(ring):
+    """Rotate and orient a cyclic ring tuple so it starts at ``min(ring)``."""
+    r = tuple(ring)
+    if len(r) <= 2:
+        return tuple(sorted(r))
+    idx = r.index(min(r))
+    fwd = r[idx:] + r[:idx]
+    rev = (fwd[0],) + fwd[1:][::-1]
+    return fwd if fwd <= rev else rev
+
+
 def get_canonical_atom_rings(molecule):
     """Return RDKit atom rings in a deterministic, version-independent order.
 
     RDKit's ``GetRingInfo().AtomRings()`` does not guarantee a stable ring
-    ordering across releases (for example, after the switch to
-    RingDecomposerLib). Sorting by ``(-len(ring), sorted(ring))`` places the
-    largest rings (such as porphyrin/chlorin macrocycles) first and breaks ties
-    by lowest atom indices, while preserving the cyclic atom traversal order
-    within each ring tuple.
+    ordering, starting atom, or traversal direction across releases (for
+    example, after the switch to RingDecomposerLib). Each ring tuple is
+    rotated to start at its lowest atom index and oriented in the
+    lexicographically smaller cyclic direction; rings are then sorted by
+    ``(-len(ring), ring)`` so the largest rings (such as porphyrin/chlorin
+    macrocycles) come first.
     """
-    rings = molecule.GetRingInfo().AtomRings()
-    return tuple(sorted(rings, key=lambda r: (-len(r), sorted(r))))
+    rings = [_canonicalize_ring(r) for r in molecule.GetRingInfo().AtomRings()]
+    return tuple(sorted(rings, key=lambda r: (-len(r), r)))
 
 #############################################################################
 ### GRAPH FUNCTIONS ###

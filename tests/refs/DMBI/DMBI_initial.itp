@@ -11,9 +11,9 @@
 
 [atoms]
 ;id type resn res    atom  cgnr chrg  mass ; atomnames      ; smiles         ; logp_origin
-1   TN4   1   DMBI   N01    1    0.0  36.0   ; N1, C5         ; CN             ;          
-2   TN4   1   DMBI   N02    2    0.0  36.0   ; N2, C6         ; CN             ;          
-3   SN1   1   DMBI   N03    3    0.0  54.0   ; N3, C16, C17   ; CNC            ;          
+1   TN5a  1   DMBI   N01    1    0.0  36.0   ; N1, C5         ; CN             ;          
+2   TN5a  1   DMBI   N02    2    0.0  36.0   ; N2, C6         ; CN             ;          
+3   SN2a  1   DMBI   N03    3    0.0  54.0   ; N3, C16, C17   ; CNC            ;          
 4   SC5   1   DMBI   C04    4    0.0  54.0   ; C1, C4, C10    ; CC=C           ;          
 5   TC5   1   DMBI   C05    5    0.0  36.0   ; C2, C7         ; C=C            ;          
 6   TC5   1   DMBI   C06    6    0.0  36.0   ; C3, C8         ; C=C            ;          

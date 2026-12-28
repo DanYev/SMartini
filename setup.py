@@ -1,52 +1,24 @@
 from __future__ import annotations
+
 import numpy
 from Cython.Build import cythonize
-from setuptools import Extension, setup, find_packages
+from setuptools import Extension, setup
 
 
-def build(setup_kwargs: dict) -> None:
-    """Populate setuptools kwargs with our extension modules (Poetry hook)."""
-
+def _make_extensions() -> list[Extension]:
+    """Cython extension modules for SMartini."""
     # Build with OpenMP if the compiler supports it (Linux gcc/clang).
-    # If OpenMP isn't available, compilation may fail; in that case remove
-    # "-fopenmp" or adjust for your compiler toolchain.
-    ext = [
-        Extension(
-            name="optimization_cy",
-            sources=["smartini/optimization_cy.pyx"],
-            include_dirs=[numpy.get_include()],
-            extra_compile_args=["-O3", "-ffast-math", "-ftree-vectorize", "-fopenmp"],
-            extra_link_args=["-fopenmp"],
-        ),
-        Extension(
-            name="ligpar_cy",
-            sources=["smartini/ligpar_cy.pyx"],
-            include_dirs=[numpy.get_include()],
-            extra_compile_args=["-O3", "-ffast-math", "-ftree-vectorize", "-fopenmp"],
-            extra_link_args=["-fopenmp"],
-        ),
-    ]
-
-    setup_kwargs.update(
-        ext_modules=cythonize(
-            ext,
-            compiler_directives={"language_level": "3"},
-        ),
-    )
-
-
-def _make_extensions():
-    """Extension list shared by Poetry hook and manual setuptools builds."""
+    # If OpenMP isn't available, remove "-fopenmp" or adjust for your toolchain.
     return [
         Extension(
-            name="optimization_cy",
+            name="smartini.optimization_cy",
             sources=["smartini/optimization_cy.pyx"],
             include_dirs=[numpy.get_include()],
             extra_compile_args=["-O3", "-ffast-math", "-ftree-vectorize", "-fopenmp"],
             extra_link_args=["-fopenmp"],
         ),
         Extension(
-            name="ligpar_cy",
+            name="smartini.ligpar_cy",
             sources=["smartini/ligpar_cy.pyx"],
             include_dirs=[numpy.get_include()],
             extra_compile_args=["-O3", "-ffast-math", "-ftree-vectorize", "-fopenmp"],
@@ -55,21 +27,9 @@ def _make_extensions():
     ]
 
 
-if __name__ == "__main__":
-    # Allow manual rebuilds without Poetry:
-    #   python build_ext.py build_ext --inplace
-    import sys
-    # If invoked without commands (e.g., by Poetry's build system), assume build_ext
-    if len(sys.argv) == 1:
-        sys.argv.extend(["build_ext", "--inplace"])
-    
-    setup(
-        name="smartini",
-        version="0.2",
-        packages=find_packages(where="smartini"),
-        package_dir={"": "smartini"},
-        ext_modules=cythonize(
-            _make_extensions(),
-            compiler_directives={"language_level": "3"},
-        ),
-    )
+setup(
+    ext_modules=cythonize(
+        _make_extensions(),
+        compiler_directives={"language_level": "3"},
+    ),
+)

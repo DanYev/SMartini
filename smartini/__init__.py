@@ -19,6 +19,9 @@ def setup_logging(level=logging.INFO, force=False):
                 root_logger.setLevel(level)
 
 from smartini import nonbonded, solver, topology
-# from ._version import __version__
+try:
+    from ._version import __version__
+except ImportError:
+    __version__ = "0.0.0+unknown"
 
 # __all__ = ["solver", "topology", "partitioning", "__version__", "setup_logging"]

@@ -5,6 +5,8 @@ SMartini
 
  - https://www.biorxiv.org/content/10.64898/2026.09.29.755481v1
 
+ The current pre-publication version is here `doc/preprint.pdf`. Supporting information with some peer-review info: `doc/suppinfo.pdf`.
+
 
 ## What is SMartini?
 
