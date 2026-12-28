@@ -97,3 +97,8 @@ smartini/gnn_models/*/plots/
 mdout.mdp
 \#*\#
 step*.pdb
+
+# ---- Independent local repos (pushed separately, untracked in main repo) ----
+metrics/
+paper/
+training/

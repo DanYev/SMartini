@@ -1,9 +1,0 @@
-[submodule "metrics"]
-	path = metrics
-	url = git@github.com:DanYev/smartini_metrics.git
-[submodule "training"]
-	path = training
-	url = git@github.com:DanYev/smartini_training.git
-[submodule "paper"]
-	path = paper
-	url = git@github.com:DanYev/smartini-paper.git
