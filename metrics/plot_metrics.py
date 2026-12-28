@@ -238,6 +238,7 @@ def draw_panel_c_wasserstein(
     wass_term_rows: list[dict[str, str]],
     wass_sum_rows: list[dict[str, str]],
     per_molecule: bool = False,
+    cutoff: float | None = None,
 ) -> None:
     """Violin + IQR/median + strip plot of bonded Wasserstein distances (Bonds/Angles/Dihedrals)."""
     groups: dict[str, list[float]] = {"Bonds": [], "Angles": [], "Dihedrals": []}
@@ -294,12 +295,19 @@ def draw_panel_c_wasserstein(
         return
 
     positions = list(range(1, len(non_empty) + 1))
-    # Set y-ceiling from 98th percentile so a few extreme tails don't squish the violins
-    p98_max = max(float(np.percentile(arr, 98)) for _, arr in non_empty)
-    y_hi = min(1.0, max(0.20, math.ceil((p98_max * 1.40) * 20.0) / 20.0))
+    # Display cutoff separates violin/scatter rendering from top annotation headroom.
+    # All summary statistics (med, q1, q3, n_above, x-tick n) use the full unfiltered arrays.
+    if cutoff is not None and cutoff > 0:
+        disp_cutoff = float(cutoff)
+    else:
+        p95_max = max(float(np.percentile(arr, 95)) for _, arr in non_empty)
+        disp_cutoff = min(0.40, max(0.15, math.ceil(p95_max * 20.0) / 20.0))
 
-    # Clip KDE support to [0, y_hi] for clean violin rendering (stats use full unclipped arrays)
-    data_for_violin = [np.clip(arr, 0.0, y_hi) for _, arr in non_empty]
+    # Exclude outliers above disp_cutoff from violin KDE (instead of clipping onto ceiling)
+    data_for_violin = []
+    for _, arr in non_empty:
+        filtered = arr[arr <= disp_cutoff]
+        data_for_violin.append(filtered if len(filtered) >= 2 else arr)
     labels = [f"{k}\n(n={len(arr)})" for k, arr in non_empty]
 
     parts = ax.violinplot(
@@ -319,7 +327,7 @@ def draw_panel_c_wasserstein(
 
     rng = np.random.default_rng(42)
     for pos, (_, arr) in zip(positions, non_empty):
-        vis = arr[arr <= y_hi]
+        vis = arr[arr <= disp_cutoff]
         pts = vis if len(vis) <= 250 else rng.choice(vis, size=250, replace=False)
         jitter = rng.uniform(-0.12, 0.12, size=len(pts))
         ax.scatter(
@@ -329,28 +337,37 @@ def draw_panel_c_wasserstein(
 
         q1, med, q3 = np.percentile(arr, [25, 50, 75])
         lo_w = float(np.percentile(arr, 5))
-        hi_w = min(y_hi * 0.96, float(np.percentile(arr, 95)))
+        hi_w = min(disp_cutoff, float(np.percentile(arr, 95)))
+        q3_plot = min(disp_cutoff, q3)
 
         # 5-95% whisker + 25-75% IQR bar + white median dot
         ax.plot([pos, pos], [lo_w, hi_w], color="#2d2250", linewidth=1.2, zorder=3)
-        ax.plot([pos, pos], [q1, q3], color="#2d2250", linewidth=4.5, solid_capstyle="round", zorder=4)
+        ax.plot([pos, pos], [q1, q3_plot], color="#2d2250", linewidth=4.5, solid_capstyle="round", zorder=4)
         ax.scatter([pos], [med], s=28, color="white", edgecolors="#2d2250", linewidths=1.2, zorder=5)
 
-    ax.set_ylim(-0.02 * y_hi, y_hi)
+    y_lo = -0.03 * disp_cutoff
+    y_top = disp_cutoff * 1.42
+    ax.set_ylim(y_lo, y_top)
     ax.set_xlim(0.42, len(non_empty) + 0.58)
 
-    # Clean median annotation + molecule count near top of panel
+    # Clean header + per-group median & outlier count strictly in the headroom above disp_cutoff
+    # (disp_cutoff sits at ~0.71 of axes height; labels occupy ~0.79..0.96, guaranteeing zero overlap)
     n_mols = len(mol_ids_seen) if mol_ids_seen else len(wass_sum_rows)
     ax.text(
-        0.03, 0.96, f"SMartini (n={n_mols} molecules)",
+        0.03, 0.965, f"SMartini (n={n_mols} molecules)",
         transform=ax.transAxes, ha="left", va="top",
         fontsize=8.0, color="black",
     )
+    xaxis_transform = ax.get_xaxis_transform()
     for pos, (_, arr) in zip(positions, non_empty):
         med = float(np.median(arr))
-        n_above = int(np.sum(arr > y_hi))
-        txt = f"med={med:.3f}" + (f"\n({n_above} > {y_hi:.2f})" if n_above > 0 else "")
-        ax.text(pos, y_hi * 0.87, txt, ha="center", va="top", fontsize=7.6, color=DARK_PURPLE, fontweight="bold")
+        n_above = int(np.sum(arr > disp_cutoff))
+        txt = f"med={med:.3f}" + (f"\n({n_above} > {disp_cutoff:.2f})" if n_above > 0 else "")
+        ax.text(
+            pos, 0.88, txt,
+            transform=xaxis_transform,
+            ha="center", va="top", fontsize=7.6, color=DARK_PURPLE, fontweight="bold",
+        )
 
     ax.set_xticks(positions)
     ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold")
@@ -376,6 +393,7 @@ def main() -> None:
     parser.add_argument("--label-outliers", type=int, default=0, help="Number of largest SASA outliers to label (default: 0)")
     parser.add_argument("--errbars", action="store_true", help="Show uncertainty error bars on Panel B")
     parser.add_argument("--per-molecule", action="store_true", help="Plot per-molecule mean Wasserstein instead of per-term")
+    parser.add_argument("--wass-cutoff", type=float, default=None, help="Upper W1 display cutoff for Panel C violins (outliers above are excluded from violin/scatter and counted in label; default: auto from 95th percentile)")
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")
     args = parser.parse_args()
 
@@ -432,7 +450,7 @@ def main() -> None:
     fig, (ax_a, ax_b, ax_c) = plt.subplots(1, 3, figsize=(13.8, 4.4), dpi=200)
     draw_panel_a_sasa(ax_a, sasa_rows, label_outliers=args.label_outliers)
     draw_panel_b_fe(ax_b, fe_rows, estimator=args.estimator, show_errbars=args.errbars)
-    draw_panel_c_wasserstein(ax_c, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule)
+    draw_panel_c_wasserstein(ax_c, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule, cutoff=args.wass_cutoff)
 
     ax_a.text(-0.15, 1.04, "A", transform=ax_a.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
     ax_b.text(-0.15, 1.04, "B", transform=ax_b.transAxes, fontsize=18, fontweight="bold", va="bottom", ha="left")
@@ -457,7 +475,7 @@ def main() -> None:
     plt.close(fig_b)
 
     fig_c, ax_sc = plt.subplots(figsize=(4.6, 4.4), dpi=200)
-    draw_panel_c_wasserstein(ax_sc, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule)
+    draw_panel_c_wasserstein(ax_sc, wass_term_rows, wass_sum_rows, per_molecule=args.per_molecule, cutoff=args.wass_cutoff)
     fig_c.tight_layout()
     fig_c.savefig(plots_dir / "metrics_C_wasserstein.png", bbox_inches="tight")
     plt.close(fig_c)
