@@ -68,7 +68,9 @@ class CG_molecule:
         specify_beads=None, min_beads=None, max_beads=None,
         use_vsites=True, symmetrize_rings: bool | list[int] | None = False, forcepred=True, raw_molecule=None,
         bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat",
-        allow_web: bool = False):
+        allow_web: bool = False,
+        bead_gnn_model: Optional[str] = None,
+        bead_gnn_max_step: Optional[int] = None):
         """Initialise and immediately run the full coarse-graining workflow.
 
         Parameters
@@ -116,6 +118,11 @@ class CG_molecule:
         self.symmetrize_rings = symmetrize_rings
         self.forcepred = forcepred
         self.allow_web = allow_web
+        if bead_gnn_model is not None and str(bead_gnn_model).strip().lower() not in ("", "none", "off", "false", "null"):
+            self.bead_gnn_model: Optional[str] = str(bead_gnn_model).strip()
+        else:
+            self.bead_gnn_model = None
+        self.bead_gnn_max_step = bead_gnn_max_step
         self.logp_file = os.path.join(os.path.dirname(__file__), logp_file_name)
         
         # Initialize state attributes
@@ -301,8 +308,62 @@ class CG_molecule:
             logger.info("Success mapping found on attempt %d", attempt)
             self.topology = topo
             self.build_topology(mapping)
+            if self.bead_gnn_model:
+                bead_types = self.refine_bead_types_with_gnn()
             self.update_topology(mapping, bead_types, attempt)
             break
+
+    def refine_bead_types_with_gnn(self) -> list[str]:
+        """Refine initial bead types using the configured constrained GNN checkpoint."""
+        from .bead_gnn import refine_bead_types
+
+        assert self.bead_gnn_model is not None
+        init_types = list(self.topology.types[: self.topology.nbeads])
+        cg_edges: list[tuple[int, int, float, int, int, int]] = []
+        for entry in self.topology.bonds:
+            is_diag = 1 if any(isinstance(x, str) and "ring_diagonal" in x for x in entry) else 0
+            cg_edges.append((int(entry[0]), int(entry[1]), float(entry[3]), 1, 0, is_diag))
+        for entry in self.topology.constraints:
+            is_diag = 1 if any(isinstance(x, str) and "ring_diagonal" in x for x in entry) else 0
+            cg_edges.append((int(entry[0]), int(entry[1]), float(entry[3]), 0, 1, is_diag))
+
+        new_types = refine_bead_types(
+            self.raw_molecule,
+            self.aa_mapping,
+            init_types,
+            cg_edges,
+            ring_beads=self.topology.ringbeads,
+            model_path=self.bead_gnn_model,
+            max_step=self.bead_gnn_max_step,
+        )
+        changes = self.topology.apply_bead_types(new_types, origin_prefix="gnn")
+        self.bead_names = list(self.topology.names)
+
+        if changes:
+            df_map = read_delta_f_types()
+            if all(bt in df_map for bt in init_types) and all(bt in df_map for bt in new_types):
+                dg_before = sum(df_map[bt] for bt in init_types)
+                dg_after = sum(df_map[bt] for bt in new_types)
+                logger.info(
+                    "GNN (%s) refined %d/%d beads: %s | additive ΔG: %.2f -> %.2f kJ/mol",
+                    self.bead_gnn_model,
+                    len(changes),
+                    len(init_types),
+                    ", ".join(f"{idx+1}:{old}->{new}" for idx, old, new in changes),
+                    dg_before,
+                    dg_after,
+                )
+            else:
+                logger.info(
+                    "GNN (%s) refined %d/%d beads: %s",
+                    self.bead_gnn_model,
+                    len(changes),
+                    len(init_types),
+                    ", ".join(f"{idx+1}:{old}->{new}" for idx, old, new in changes),
+                )
+        else:
+            logger.info("GNN (%s) kept all %d initial bead types unchanged.", self.bead_gnn_model, len(init_types))
+        return new_types
 
 
     def extract_features(self):

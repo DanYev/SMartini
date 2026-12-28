@@ -96,6 +96,8 @@ def coarse_grain_one(row: dict[str, str], cfg: FEConfig, force: bool = False) ->
         mol_id,
         use_vsites=cfg.use_vsites,
         logp_file_name=cfg.logp_file,
+        bead_gnn_model=cfg.bead_gnn_model,
+        bead_gnn_max_step=cfg.bead_gnn_max_step,
         raw_molecule=raw_mol,
     )
     cg_mol.process()
@@ -137,9 +139,16 @@ def main() -> None:
     parser.add_argument("--mols", nargs="+", default=None, help="Specific mol_id list (e.g. SMI001 SDF001)")
     parser.add_argument("--limit", type=int, default=None, help="Max compounds to process")
     parser.add_argument("--force", action="store_true", help="Regenerate CG topologies even if present")
+    parser.add_argument("--gnn", type=str, default=None, help="Optional GNN bead optimizer: none | <model_name> | <path/to/best_model.pt>")
+    parser.add_argument("--gnn-max-step", type=int, default=None, help="Override polarity-ladder max_step for the GNN model")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+    if args.gnn is not None:
+        raw_gnn = args.gnn.strip()
+        cfg.bead_gnn_model = None if raw_gnn.lower() in ("", "none", "off", "false", "null") else raw_gnn
+    if args.gnn_max_step is not None:
+        cfg.bead_gnn_max_step = args.gnn_max_step
     rows = load_test_set(cfg.set_csv, subset=args.subset, mol_ids=args.mols, limit=args.limit)
     if not rows:
         logger.error("No compounds matched selection in %s", cfg.set_csv)

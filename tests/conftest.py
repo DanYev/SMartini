@@ -35,7 +35,8 @@ def base_config() -> Path:
     path = OUTPUT_DIR / "_base_config.yaml"
     path.write_text(
         f"systems_dir: {OUTPUT_DIR.as_posix()}\n"
-        f"logp_file: {logp_file.as_posix()}\n",
+        f"logp_file: {logp_file.as_posix()}\n"
+        "bead_gnn_model: null\n",
         encoding="utf-8",
     )
     return path
@@ -66,6 +67,8 @@ def run_pipeline(base_config: Path):
             shutil.copy2(sdf, out_dir / sdf.name)
 
         env = os.environ.copy()
+        env.pop("SM_BEAD_GNN_MODEL", None)
+        env.pop("SM_BEAD_GNN_MAX_STEP", None)
         env.update(
             {
                 "SM_MOLNAME": molname,

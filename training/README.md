@@ -106,5 +106,38 @@ Every predicted bead type is strictly restricted to a hard boolean validity mask
 
 ---
 
+## Using a Trained Model in Topology Generation
+
+`smartini/bead_gnn.py` is wired directly into `CG_molecule.process()` (right after `build_topology`), with **`delta_s4`** set as the default in `config.yaml` and `metrics/config.yaml` (and zero PyTorch import overhead when disabled with `null` / `"none"`).
+
+You can choose any trained model by **short name** (any folder under `training/models/<name>/best_model.pt`), **directory**, **checkpoint path**, or `"none"`:
+
+```bash
+# List all discovered trained checkpoints and their validation MAE
+python pipeline/3_gen_cg_topo.py --list-gnns
+
+# Single molecule via CLI flag
+python pipeline/3_gen_cg_topo.py MYMOL --gnn delta_s4
+python pipeline/3_gen_cg_topo.py MYMOL --gnn disc_s2_p03 --gnn-max-step 2
+python pipeline/3_gen_cg_topo.py MYMOL --gnn none
+
+# Via environment variable (works with martinize_ligand.sh too)
+SM_BEAD_GNN_MODEL=delta_s4 python pipeline/3_gen_cg_topo.py MYMOL
+
+# In metrics/ benchmark runs
+python metrics/submit_fit_batches.py --gnn delta_s4 --require-aamd
+python metrics/free_energy/1_cg_molecules.py --gnn disc_s4
+```
+
+Or set globally in root `config.yaml` (or per-molecule `config.yml` / `metrics/config.yaml`):
+```yaml
+bead_gnn_model: delta_s4   # null/"none", model name in training/models/, or path to .pt
+bead_gnn_max_step: null    # optional override of checkpoint's max_step
+```
+
+Refined beads are annotated directly in the ITP `[atoms]` comment column as `; gnn(<OLD>-><NEW>)`.
+
+---
+
 ## Physics & Downstream Validation Note
 Large molecules (`XL_28-45`: bias `+11.6`, `XXL_46+`: bias `+35.8` kJ/mol) exhibit growing **3D non-additivity** (steric shielding / self-solvation) in addition to true bead-type bias. After sweeping `--lambda-prior`, `--max-step`, and optional `--max-ha 45` on the held-out scaffold val set, always validate the chosen checkpoint against the **600 held-out GROMACS MD benchmarks** in `metrics/test_set*` and the expert topologies in `metrics/mad` before integrating it as a post-`3_gen_cg_topo` refinement step.

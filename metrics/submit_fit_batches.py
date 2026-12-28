@@ -88,16 +88,19 @@ def _is_fit_completed(mol_id: str, cfg: FEConfig) -> bool:
 def _ensure_pipeline_base_config(cfg: FEConfig) -> Path:
     out_cfg = cfg.work_dir / "pipeline_base_config.yaml"
     root_cfg_path = REPO_ROOT / "config.yaml"
-    if out_cfg.exists() and out_cfg.stat().st_mtime >= root_cfg_path.stat().st_mtime:
-        return out_cfg
     with open(root_cfg_path, "r", encoding="utf-8") as fh:
         base_data = yaml.safe_load(fh) or {}
     base_data["systems_dir"] = str(cfg.molecules_dir.resolve())
     base_data["temperature"] = float(cfg.temperature)
     base_data["use_vsites"] = bool(cfg.use_vsites)
+    raw_gnn = None if cfg.bead_gnn_model is None else str(cfg.bead_gnn_model).strip()
+    base_data["bead_gnn_model"] = None if (raw_gnn is None or raw_gnn.lower() in ("", "none", "off", "false", "null")) else raw_gnn
+    base_data["bead_gnn_max_step"] = int(cfg.bead_gnn_max_step) if cfg.bead_gnn_max_step is not None else None
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
-    with open(out_cfg, "w", encoding="utf-8") as fh:
+    tmp_cfg = cfg.work_dir / f".pipeline_base_config.yaml.{os.getpid()}.tmp"
+    with open(tmp_cfg, "w", encoding="utf-8") as fh:
         yaml.safe_dump(base_data, fh, sort_keys=False)
+    os.replace(tmp_cfg, out_cfg)
     return out_cfg
 
 
@@ -326,6 +329,8 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
         if args.dry_run
         else snapshot_config(cfg, args.config)
     )
+    if not args.dry_run:
+        _ensure_pipeline_base_config(cfg)
 
     for b_idx, batch in enumerate(batches, start=1):
         tag = f"fit_b{b_idx:03d}_{batch[0]}-{batch[-1]}"
@@ -337,7 +342,10 @@ def submit_fit_batches(args: argparse.Namespace, cfg: FEConfig) -> None:
             "--nruns", str(args.nruns),
             "--cg-nsteps", str(args.cg_nsteps),
             "--first-dt", str(args.first_dt),
+            "--gnn", cfg.bead_gnn_model or "none",
         ]
+        if cfg.bead_gnn_max_step is not None:
+            py_args.extend(["--gnn-max-step", str(cfg.bead_gnn_max_step)])
         effective_ntomp = args.ntomp if args.ntomp is not None else args.cpus
         if effective_ntomp is not None:
             py_args.extend(["--ntomp", str(effective_ntomp)])
@@ -389,7 +397,9 @@ def main() -> None:
     parser.add_argument("--cg-nsteps", type=int, default=300000, help="CG MD steps per refinement cycle (default: 300000 = 1.5 ns at 5 fs / 3 ns at 10 fs)")
     parser.add_argument("--first-dt", type=float, default=0.005, help="Timestep in ps for cycle 1 CG MD (default: 0.005 = 5 fs; cycles 2+ use 10 fs)")
     parser.add_argument("--plot", action="store_true", help="Generate AA/CG internal-coordinate diagnostic plots")
-    parser.add_argument("--require-aamd", action="store_true", help="Only include molecules with completed AA-MD outputs")
+    parser.add_argument("--gnn", type=str, default=None, help="Optional GNN bead optimizer: none | <model_name> | <path/to/best_model.pt>")
+    parser.add_argument("--gnn-max-step", type=int, default=None, help="Override polarity-ladder max_step for the GNN model")
+    parser.add_argument("--require-aamd", action=argparse.BooleanOptionalAction, default=True, help="Only include molecules with completed AA-MD outputs (default: True; use --no-require-aamd to disable)")
     parser.add_argument("--skip-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ntomp", type=int, default=None, help="Override OpenMP threads for CG MD")
     parser.add_argument("--force", action="store_true", help="Re-run fitting even if fit_done.json exists")
@@ -414,6 +424,11 @@ def main() -> None:
     except FileNotFoundError as exc:
         logger.error("%s", exc)
         sys.exit(1)
+    if args.gnn is not None:
+        raw_gnn = args.gnn.strip()
+        cfg.bead_gnn_model = None if raw_gnn.lower() in ("", "none", "off", "false", "null") else raw_gnn
+    if args.gnn_max_step is not None:
+        cfg.bead_gnn_max_step = args.gnn_max_step
     if args.run_batch:
         if not args.mols:
             parser.error("--run-batch requires --mols")

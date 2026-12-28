@@ -72,6 +72,8 @@ class FEConfig:
     sc_sigma: float = 0.30
     use_vsites: bool = False
     logp_file: str = "logP_smi_extended.dat"
+    bead_gnn_model: Optional[str] = "delta_s4"
+    bead_gnn_max_step: Optional[int] = None
     gmx_module: str = "gromacs-2023.3-openmpi-cuda-qx"
     conda_env: str = "smartini"
     ntomp: int = 2
@@ -259,6 +261,8 @@ def snapshot_config(
     data["set_csv"] = str(cfg.set_csv)
     data["work_dir"] = str(cfg.work_dir)
     data["solvents_dir"] = str(cfg.solvents_dir)
+    data["bead_gnn_model"] = cfg.bead_gnn_model
+    data["bead_gnn_max_step"] = cfg.bead_gnn_max_step
     data.pop("test_set_csv", None)
 
     cfg.work_dir.mkdir(parents=True, exist_ok=True)

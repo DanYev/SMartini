@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -6,9 +7,58 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-# Allow `python pipeline/3_gen_cg_topo.py <MOLNAME>` in addition to SM_MOLNAME.
-if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
-    os.environ.setdefault("SM_MOLNAME", sys.argv[1])
+
+def _parse_cli_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate initial Martini 3 CG topology with optional GNN bead refinement."
+    )
+    parser.add_argument("molname", nargs="?", default=None, help="Molecule name (or set SM_MOLNAME)")
+    parser.add_argument(
+        "--gnn",
+        type=str,
+        default=None,
+        help="Optional GNN bead optimizer: none | <model_name> (in training/models/) | <path/to/best_model.pt>",
+    )
+    parser.add_argument(
+        "--gnn-max-step",
+        type=int,
+        default=None,
+        help="Override polarity-ladder max_step for the chosen GNN model",
+    )
+    parser.add_argument(
+        "--list-gnns",
+        action="store_true",
+        help="List available trained GNN models and exit",
+    )
+    args, _ = parser.parse_known_args()
+    return args
+
+
+if __name__ == "__main__":
+    _cli = _parse_cli_args()
+    if _cli.list_gnns:
+        from smartini.bead_gnn import list_available_models
+
+        models = list_available_models()
+        if not models:
+            print("No trained bead-optimizer GNN checkpoints found in training/models/ or smartini/cgmd_params/.")
+        else:
+            print("Available bead-optimizer GNN models:")
+            for m in models:
+                mae_s = f"{m['best_val_mae']:.2f} kJ/mol" if isinstance(m["best_val_mae"], (int, float)) else "n/a"
+                print(f"  - {m['name']:20s} | head={m['head']:8s} | max_step={m['max_step']} | val_MAE={mae_s} | {m['path']}")
+        sys.exit(0)
+    if _cli.molname:
+        os.environ.setdefault("SM_MOLNAME", _cli.molname)
+    if _cli.gnn is not None:
+        os.environ["SM_BEAD_GNN_MODEL"] = _cli.gnn
+    if _cli.gnn_max_step is not None:
+        os.environ["SM_BEAD_GNN_MAX_STEP"] = str(_cli.gnn_max_step)
+else:
+    _cli = None
+    # Allow importing after setting SM_MOLNAME externally
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+        os.environ.setdefault("SM_MOLNAME", sys.argv[1])
 
 import logging
 import smartini
@@ -82,6 +132,8 @@ if __name__ == "__main__":
         max_beads=n_beads, 
         logp_file_name=CFG.logp_file or "logP_smi_extended.dat",
         allow_web=CFG.allow_web,
+        bead_gnn_model=CFG.bead_gnn_model,
+        bead_gnn_max_step=CFG.bead_gnn_max_step,
         raw_molecule=raw_mol)
     cg_mol.process()
     

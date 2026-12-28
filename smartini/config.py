@@ -99,6 +99,10 @@ class SMConfig:
     # When None, the bundled smartini/logP_smi_extended.dat is used.
     logp_file: Optional[str] = None
     allow_web: bool = False
+    # Optional trained GNN bead-type optimizer applied after initial assignment.
+    # Accepts None/"none" (disabled), a model name in training/models/, or a checkpoint path.
+    bead_gnn_model: Optional[str] = None
+    bead_gnn_max_step: Optional[int] = None
     # Refinement guardrails
     alpha_max: float = 0.20
     alpha_min: float = 0.02
@@ -183,6 +187,14 @@ def load_config() -> SMConfig:
     #    molecule YAML was missing) and SM_MOLNAME was provided.
     if env_molname:
         cfg.molname = env_molname
+
+    # 5. Optional environment overrides for selecting a trained GNN bead optimizer.
+    if "SM_BEAD_GNN_MODEL" in os.environ:
+        raw_gnn = os.environ["SM_BEAD_GNN_MODEL"].strip()
+        cfg.bead_gnn_model = None if raw_gnn.lower() in ("", "none", "off", "false", "null") else raw_gnn
+    if "SM_BEAD_GNN_MAX_STEP" in os.environ:
+        raw_step = os.environ["SM_BEAD_GNN_MAX_STEP"].strip()
+        cfg.bead_gnn_max_step = int(raw_step) if raw_step else None
 
     cfg = _refresh_paths(cfg)
     return cfg

@@ -115,7 +115,43 @@ class Topology:
                 'logp_origin': logp_origin
             }
             self.atoms.append(atom_dict)
-    
+
+    def apply_bead_types(
+        self,
+        new_bead_types: list[str],
+        origin_prefix: str = "gnn",
+    ) -> list[tuple[int, str, str]]:
+        """Update real bead types and names in place after initial topology build.
+
+        Virtual sites appended after ``self.nbeads`` are left untouched.
+        Returns a list of ``(bead_idx, old_type, new_type)`` for changed beads.
+        """
+        if len(new_bead_types) != self.nbeads:
+            raise ValueError(
+                f"Expected {self.nbeads} bead types, got {len(new_bead_types)}"
+            )
+        changes: list[tuple[int, str, str]] = []
+        for idx in range(self.nbeads):
+            old_type = str(self.atoms[idx]["type"]).strip()
+            new_type = str(new_bead_types[idx]).strip()
+            if new_type.startswith(("T", "S")) and len(new_type) >= 2:
+                letter = new_type[1]
+            else:
+                letter = new_type[0]
+            new_name = "{:1s}{:02d}".format(letter, idx + 1)
+
+            self.atoms[idx]["type"] = new_type
+            self.atoms[idx]["atom"] = new_name
+            if idx < len(self.types):
+                self.types[idx] = new_type
+            if idx < len(self.names):
+                self.names[idx] = new_name
+
+            if new_type != old_type:
+                self.atoms[idx]["logp_origin"] = f"{origin_prefix}({old_type}->{new_type})"
+                changes.append((idx, old_type, new_type))
+        return changes
+
     def build_bonds(self, ha_neighbors):
         """Build bonds and constraints data."""
         logger.info("Building bonds and constraints...")

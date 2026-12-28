@@ -60,6 +60,8 @@ sc_sigma: 0.30
 # Coarse-graining settings (SMartini)
 use_vsites: false
 logp_file: logP_smi_extended.dat
+bead_gnn_model: delta_s4
+bead_gnn_max_step: null
 
 # Execution & HPC settings
 # gromacs-2023.3-openmpi-cuda-qx is AVX2_256 (works on all nodes);
