@@ -85,37 +85,6 @@ slurm*.err
 **/aa_md*/
 **/cg_md*/
 
-# ---- Metrics / free energy simulations (ignore scratch, molecules, result CSVs & plots; keep *_report.md, metrics_overview.png, molecule list CSVs & sdfs) ----
-metrics/solvents/
-metrics/*/*
-metrics/*/molecules/
-metrics/*/plots/
-!metrics/free_energy/*
-metrics/free_energy/__pycache__/
-metrics/free_energy/*.py[cod]
-!metrics/*/*_report.md
-!metrics/*/metrics_overview.png
-!metrics/mad/mad.csv
-!metrics/test_set*/test_set*.csv
-!metrics/*/sdfs/
-!metrics/*/sdfs/*.sdf
-**/failed.csv
-**/fe_legs.csv
-**/wasserstein_terms.csv
-**/dhdl_profiles/
-
-# ---- Training ----
-training/molecules/
-training/slurm_logs/
-training/pipeline_base_config.yaml
-training/cg_summary.csv
-training/failed.csv
-training/beads_dataset.jsonl
-training/bead_attribution_summary.csv
-training/fragment_pair_attribution.csv
-training/plots/
-training/graph_dataset.pt
-training/models/
 smartini/gnn_models/*/history.csv
 smartini/gnn_models/*/val_predictions.csv
 smartini/gnn_models/*/plots/
