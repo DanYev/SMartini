@@ -752,16 +752,16 @@ def is_gnn_enabled(model_spec: Optional[str | Path]) -> bool:
 
 
 def list_available_models() -> list[dict[str, Any]]:
-    """Discover trained bead-optimizer GNN checkpoints in ``training/models/`` and ``cgmd_params/``."""
-    repo_root = Path(__file__).resolve().parent.parent
+    """Discover trained bead-optimizer GNN checkpoints in ``smartini/gnn_models/`` and ``cgmd_params/``."""
+    pkg_dir = Path(__file__).resolve().parent
     candidates: list[tuple[str, Path]] = []
 
-    models_dir = repo_root / "training" / "models"
+    models_dir = pkg_dir / "gnn_models"
     if models_dir.is_dir():
         for ckpt in sorted(models_dir.glob("*/best_model.pt")):
             candidates.append((ckpt.parent.name, ckpt.resolve()))
 
-    params_dir = Path(__file__).resolve().parent / "cgmd_params"
+    params_dir = pkg_dir / "cgmd_params"
     if params_dir.is_dir():
         for ckpt in sorted(params_dir.glob("*.pt")):
             candidates.append((ckpt.stem, ckpt.resolve()))
@@ -797,13 +797,14 @@ def resolve_model_path(model_path: str | Path) -> Path:
 
     Resolution order:
       1. Exact file path (absolute, repo-root-relative, or CWD-relative)
-      2. Directory containing ``best_model.pt`` (e.g. ``training/models/delta_s4``)
-      3. Named model ``<repo_root>/training/models/<name>/best_model.pt``
+      2. Directory containing ``best_model.pt`` (e.g. ``smartini/gnn_models/delta_s4``)
+      3. Named model ``smartini/gnn_models/<name>/best_model.pt``
       4. Bundled ``smartini/cgmd_params/<name>`` (or ``<name>.pt`` / ``<name>/best_model.pt``)
     """
     p = Path(model_path)
     repo_root = Path(__file__).resolve().parent.parent
-    params_dir = Path(__file__).resolve().parent / "cgmd_params"
+    pkg_dir = Path(__file__).resolve().parent
+    params_dir = pkg_dir / "cgmd_params"
 
     def _check_file_or_dir(cand: Path) -> Optional[Path]:
         if cand.is_file():
@@ -821,7 +822,7 @@ def resolve_model_path(model_path: str | Path) -> Path:
     for cand in (
         repo_root / p,
         p,
-        repo_root / "training" / "models" / p,
+        pkg_dir / "gnn_models" / p,
         params_dir / p,
         params_dir / f"{p}.pt",
     ):
@@ -830,7 +831,7 @@ def resolve_model_path(model_path: str | Path) -> Path:
             return hit
 
     avail = [m["name"] for m in list_available_models()]
-    hint = f" (available models: {', '.join(avail)})" if avail else " (no trained checkpoints found under training/models/)"
+    hint = f" (available models: {', '.join(avail)})" if avail else " (no trained checkpoints found under smartini/gnn_models/)"
     raise FileNotFoundError(f"Bead GNN checkpoint not found: {model_path}{hint}")
 
 

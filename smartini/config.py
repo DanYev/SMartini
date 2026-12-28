@@ -100,8 +100,8 @@ class SMConfig:
     logp_file: Optional[str] = None
     allow_web: bool = False
     # Optional trained GNN bead-type optimizer applied after initial assignment.
-    # Accepts None/"none" (disabled), a model name in training/models/, or a checkpoint path.
-    bead_gnn_model: Optional[str] = None
+    # Accepts None/"none" (disabled), a model name in smartini/gnn_models/, or a checkpoint path.
+    bead_gnn_model: Optional[str] = "delta_s4"
     bead_gnn_max_step: Optional[int] = None
     # Refinement guardrails
     alpha_max: float = 0.20

@@ -245,7 +245,7 @@ def draw_panel_c_wasserstein(
     wass_term_rows: list[dict[str, str]],
     wass_sum_rows: list[dict[str, str]],
     per_molecule: bool = False,
-    cutoff: float | None = None,
+    cutoff: float | None = 0.2,
 ) -> None:
     """Violin + IQR/median + strip plot of bonded Wasserstein distances (Bonds/Angles/Dihedrals)."""
     groups: dict[str, list[float]] = {"Bonds": [], "Angles": [], "Dihedrals": []}
@@ -304,11 +304,7 @@ def draw_panel_c_wasserstein(
     positions = list(range(1, len(non_empty) + 1))
     # Display cutoff separates violin/scatter rendering from top annotation headroom.
     # All summary statistics (med, q1, q3, n_above, x-tick n) use the full unfiltered arrays.
-    if cutoff is not None and cutoff > 0:
-        disp_cutoff = float(cutoff)
-    else:
-        p95_max = max(float(np.percentile(arr, 95)) for _, arr in non_empty)
-        disp_cutoff = min(0.40, max(0.15, math.ceil(p95_max * 20.0) / 20.0))
+    disp_cutoff = float(cutoff) if (cutoff is not None and cutoff > 0) else 0.2
 
     # Exclude outliers above disp_cutoff from violin KDE (instead of clipping onto ceiling)
     data_for_violin = []
@@ -400,7 +396,7 @@ def main() -> None:
     parser.add_argument("--label-outliers", type=int, default=0, help="Number of largest SASA outliers to label (default: 0)")
     parser.add_argument("--errbars", action="store_true", help="Show uncertainty error bars on Panel B")
     parser.add_argument("--per-molecule", action="store_true", help="Plot per-molecule mean Wasserstein instead of per-term")
-    parser.add_argument("--wass-cutoff", type=float, default=None, help="Upper W1 display cutoff for Panel C violins (outliers above are excluded from violin/scatter and counted in label; default: auto from 95th percentile)")
+    parser.add_argument("--wass-cutoff", type=float, default=0.2, help="Upper W1 display cutoff for Panel C violins (outliers above are excluded from violin/scatter and counted in label; default: 0.2)")
     parser.add_argument("--out-dir", type=str, default=None, help="Override output plots directory")
     args = parser.parse_args()
 

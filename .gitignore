@@ -16,6 +16,7 @@ tmp/
 *.pkl
 aa*.png
 *.png
+!doc/metrics_overview.png
 
 # ---- Python ----
 __pycache__/
@@ -115,6 +116,9 @@ training/fragment_pair_attribution.csv
 training/plots/
 training/graph_dataset.pt
 training/models/
+smartini/gnn_models/*/history.csv
+smartini/gnn_models/*/val_predictions.csv
+smartini/gnn_models/*/plots/
 *.xtc
 *.trr
 *.edr

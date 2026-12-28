@@ -58,6 +58,9 @@ sc_sigma: 0.30
 # Coarse-graining settings (SMartini)
 use_vsites: false
 logp_file: logP_smi_extended.dat
+# Trained GNN checkpoints live in smartini/gnn_models/<name>/best_model.pt
+# Available: delta_s4 (default), delta_s2_p03, disc_s4, disc_s2_p03
+# Set to null / "none" to disable, or pass a path to a .pt checkpoint.
 bead_gnn_model: delta_s4
 bead_gnn_max_step: null
 

@@ -17,7 +17,7 @@ def _parse_cli_args() -> argparse.Namespace:
         "--gnn",
         type=str,
         default=None,
-        help="Optional GNN bead optimizer: none | <model_name> (in training/models/) | <path/to/best_model.pt>",
+        help="Optional GNN bead optimizer: none | <model_name> (in smartini/gnn_models/) | <path/to/best_model.pt>",
     )
     parser.add_argument(
         "--gnn-max-step",
@@ -41,7 +41,7 @@ if __name__ == "__main__":
 
         models = list_available_models()
         if not models:
-            print("No trained bead-optimizer GNN checkpoints found in training/models/ or smartini/cgmd_params/.")
+            print("No trained bead-optimizer GNN checkpoints found in smartini/gnn_models/ or smartini/cgmd_params/.")
         else:
             print("Available bead-optimizer GNN models:")
             for m in models:

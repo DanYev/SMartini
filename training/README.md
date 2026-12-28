@@ -59,11 +59,11 @@ python training/train_bead_gnn.py --epochs 60 --max-step 4
 
 # Stricter polarity-ladder step limit (±2 rungs) with optional heavy-atom cap
 python training/train_bead_gnn.py --epochs 60 --max-step 2 --max-ha 45 \
-    --out-dir training/models/disc_s2_ha45
+    --out-dir smartini/gnn_models/disc_s2_ha45
 
 # Baseline continuous delta head + nearest-valid-bead snapping
 python training/train_bead_gnn.py --head delta --epochs 60 --max-step 4 \
-    --out-dir training/models/delta_s4
+    --out-dir smartini/gnn_models/delta_s4
 
 # Submit on GPU via SLURM
 sbatch training/run_train_job.sh --epochs 80 --max-step 4
@@ -98,7 +98,7 @@ Every predicted bead type is strictly restricted to a hard boolean validity mask
   $$\mathcal{L} = \text{Huber}_\delta\!\left(\widehat{\Delta G}_{\text{mol}} - \Delta G_{\text{exp}}\right) + \lambda_{\text{prior}}\,\frac{1}{B}\sum_{b=1}^{B}\left(\widehat{\Delta G}_b - \Delta G_{\text{M3}}(t_b^{(0)})\right)^2 + \lambda_{\text{ent}}\,H(p_b)$$
   The per-bead prior term prevents compensating swaps between co-occurring beads.
 
-### Outputs (per run in `training/models/<name>/`)
+### Outputs (per run in `smartini/gnn_models/<name>/`)
 - `best_model.pt` — checkpoint with lowest exact discrete validation MAE
 - `history.csv` & `val_predictions.csv`
 - `eval_summary.md` — before/after metrics (overall & by `size_bin`), hard constraint violation audit (must be **0**), and top 20 bead transitions
@@ -110,7 +110,7 @@ Every predicted bead type is strictly restricted to a hard boolean validity mask
 
 `smartini/bead_gnn.py` is wired directly into `CG_molecule.process()` (right after `build_topology`), with **`delta_s4`** set as the default in `config.yaml` and `metrics/config.yaml` (and zero PyTorch import overhead when disabled with `null` / `"none"`).
 
-You can choose any trained model by **short name** (any folder under `training/models/<name>/best_model.pt`), **directory**, **checkpoint path**, or `"none"`:
+You can choose any trained model by **short name** (any folder under `smartini/gnn_models/<name>/best_model.pt`), **directory**, **checkpoint path**, or `"none"`:
 
 ```bash
 # List all discovered trained checkpoints and their validation MAE
@@ -131,7 +131,7 @@ python metrics/free_energy/1_cg_molecules.py --gnn disc_s4
 
 Or set globally in root `config.yaml` (or per-molecule `config.yml` / `metrics/config.yaml`):
 ```yaml
-bead_gnn_model: delta_s4   # null/"none", model name in training/models/, or path to .pt
+bead_gnn_model: delta_s4   # null/"none", model name in smartini/gnn_models/, or path to .pt
 bead_gnn_max_step: null    # optional override of checkpoint's max_step
 ```
 

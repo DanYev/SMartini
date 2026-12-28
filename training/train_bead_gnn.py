@@ -5,7 +5,7 @@ Defaults to the discrete Straight-Through Softmax head with hard chemical &
 steric constraints (size lock, H-bond mode lock, elemental class constraints,
 ring-only ``TC5`` rule, and polarity-ladder ``--max-step`` limit).
 
-Outputs (written to ``--out-dir``, default ``training/models/<head>_step<max_step>``):
+Outputs (written to ``--out-dir``, default ``smartini/gnn_models/<head>_step<max_step>``):
   - ``best_model.pt``        (checkpoint with lowest exact discrete val MAE)
   - ``history.csv``          (per-epoch loss, train/val MAE, % beads changed)
   - ``val_predictions.csv``  (per-molecule initial vs. optimized beads & ΔG)
@@ -19,10 +19,10 @@ Usage:
     python training/train_bead_gnn.py --epochs 60
 
     # Stricter polarity-ladder step limit (max ±2 rungs) & heavy-atom cap
-    python training/train_bead_gnn.py --max-step 2 --max-ha 45 --out-dir training/models/disc_s2_ha45
+    python training/train_bead_gnn.py --max-step 2 --max-ha 45 --out-dir smartini/gnn_models/disc_s2_ha45
 
     # Baseline continuous delta head with nearest-valid-bead snapping
-    python training/train_bead_gnn.py --head delta --max-step 4 --out-dir training/models/delta_s4
+    python training/train_bead_gnn.py --head delta --max-step 4 --out-dir smartini/gnn_models/delta_s4
 """
 
 from __future__ import annotations
@@ -438,7 +438,7 @@ def _write_eval_summary(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train constrained discrete AA->CG GNN bead-type optimizer.")
     parser.add_argument("--data", type=str, default="training/graph_dataset.pt", help="Path to graph_dataset.pt")
-    parser.add_argument("-o", "--out-dir", type=str, default=None, help="Output dir (default: training/models/<head>_step<max_step>)")
+    parser.add_argument("-o", "--out-dir", type=str, default=None, help="Output dir (default: smartini/gnn_models/<head>_step<max_step>)")
     # Model & constraint options
     parser.add_argument("--head", type=str, default="discrete", choices=["discrete", "delta"], help="Output head type (default: discrete)")
     parser.add_argument("--max-step", type=int, default=4, help="Max steps along polarity ladder (0 = unlimited within valid class, default: 4)")
@@ -469,7 +469,7 @@ def main() -> None:
     data_path = Path(args.data)
     if not data_path.is_absolute():
         data_path = (REPO_ROOT / data_path).resolve()
-    out_dir = Path(args.out_dir) if args.out_dir else (TRAINING_DIR / "models" / f"{args.head}_step{args.max_step}")
+    out_dir = Path(args.out_dir) if args.out_dir else (REPO_ROOT / "smartini" / "gnn_models" / f"{args.head}_step{args.max_step}")
     if not out_dir.is_absolute():
         out_dir = (REPO_ROOT / out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
