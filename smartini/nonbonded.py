@@ -20,7 +20,7 @@ from typing import Optional
 
 import requests
 from bs4 import BeautifulSoup
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import rdMolDescriptors, rdchem
 
 logger = logging.getLogger(__name__)
@@ -216,6 +216,30 @@ def load_logp_table(logp_file: str) -> dict[str, float]:
     except Exception as exc:
         logger.error("An error occurred while reading the logP file %s: %s", logp_file, exc)
     return logp_data
+
+
+def _canonicalize_smiles_no_stereo(smi: str) -> Optional[str]:
+    """Return stereo-stripped canonical SMILES, or None if not standalone-parseable."""
+    try:
+        with rdBase.BlockLogs():
+            mol = Chem.MolFromSmiles(smi)
+        if mol is None:
+            return None
+        return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=False)
+    except Exception:
+        return None
+
+
+@lru_cache(maxsize=8)
+def load_canonical_logp_table(logp_file: str) -> dict[str, float]:
+    """Build a stereo-stripped canonical SMILES lookup cache from ``load_logp_table``."""
+    raw_table = load_logp_table(logp_file)
+    canon_data: dict[str, float] = {}
+    for key, val in raw_table.items():
+        canon = _canonicalize_smiles_no_stereo(key)
+        if canon:
+            canon_data[canon] = val
+    return canon_data
 
 
 def cyclic_smi_conversion(smi: str) -> str:
@@ -435,7 +459,7 @@ def smi2alogps(
     hbond_d: Optional[int] = None,
     in_ring: bool = False,
     all_in_ring: bool = False,
-    allow_web: bool = True,
+    allow_web: bool = False,
 ) -> tuple[float, str]:
     """Return water/octanol partitioning free energy (kJ/mol) for a fragment SMILES."""
     logger.debug("Entering smi2alogps()")
@@ -467,6 +491,12 @@ def smi2alogps(
             return (float(logp_data[smi]), "")
         if lookup_smi == "O=[NH+][O-]" and "O=[N+][O-]" in logp_data:
             return (float(logp_data["O=[N+][O-]"]), "")
+        if not converted_smi and isinstance(logp_file, str) and logp_file:
+            canon = _canonicalize_smiles_no_stereo(lookup_smi)
+            if canon:
+                canon_data = load_canonical_logp_table(logp_file)
+                if canon in canon_data:
+                    return (float(canon_data[canon]), "")
         smi = lookup_smi
 
     if converted_smi and real_smi is not None:
@@ -531,7 +561,7 @@ def get_bead_types(
     hbondd,
     logp_file=None,
     forcepred: bool = True,
-    allow_web: bool = True,
+    allow_web: bool = False,
 ):
     """Determine Martini 3 bead types from atomistic bead fragment SMILES and context."""
     logger.info("Determining bead types")

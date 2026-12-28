@@ -98,6 +98,7 @@ class SMConfig:
     # Optional logP lookup table (absolute path) used for bead-type assignment.
     # When None, the bundled smartini/logP_smi_extended.dat is used.
     logp_file: Optional[str] = None
+    allow_web: bool = False
     # Refinement guardrails
     alpha_max: float = 0.20
     alpha_min: float = 0.02

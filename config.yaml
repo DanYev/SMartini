@@ -30,6 +30,7 @@ max_mappings_to_keep: 500          # Keep top mappings to avoid combinatorial ex
 max_bead_size: 5
 max_ring_bead_size: 3
 logp_file: null                     # Optional absolute path to a logP lookup table; null uses smartini/logP_smi_extended.dat
+allow_web: false                    # Default offline: use local table + Wildman-Crippen fallback instead of vcclab.org
 
 # -----------------------------------------------------------------------------
 # Working folders

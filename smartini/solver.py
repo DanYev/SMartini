@@ -67,7 +67,8 @@ class CG_molecule:
     def __init__(self, molecule, mol_smi, molname,
         specify_beads=None, min_beads=None, max_beads=None,
         use_vsites=True, symmetrize_rings: bool | list[int] | None = False, forcepred=True, raw_molecule=None,
-        bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat"):
+        bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat",
+        allow_web: bool = False):
         """Initialise and immediately run the full coarse-graining workflow.
 
         Parameters
@@ -114,6 +115,7 @@ class CG_molecule:
         self.use_vsites = use_vsites
         self.symmetrize_rings = symmetrize_rings
         self.forcepred = forcepred
+        self.allow_web = allow_web
         self.logp_file = os.path.join(os.path.dirname(__file__), logp_file_name)
         
         # Initialize state attributes
@@ -263,6 +265,7 @@ class CG_molecule:
                     hbonda=self.hbond_a,
                     hbondd=self.hbond_d,
                     logp_file=self.logp_file,
+                    allow_web=self.allow_web,
                 )
             except Exception as e:
                 continue  # If get_bead_types fails for any reason, skip to the next mapping
@@ -552,7 +555,7 @@ class CG_molecule:
         wc_log_p = rdMolDescriptors.CalcCrippenDescriptors(self.molecule)[0]
         # Get SMILES string of entire molecule
 
-        whole_mol_dg,_ = smi2alogps(self.forcepred, self.smiles, wc_log_p, "MOL", None, None, True) # AutoM3 change : None,None=converted_smi, real_smi not needed here
+        whole_mol_dg,_ = smi2alogps(self.forcepred, self.smiles, wc_log_p, "MOL", None, None, True, allow_web=self.allow_web) # AutoM3 change : None,None=converted_smi, real_smi not needed here
         if whole_mol_dg != 0:
             m_ad = math.fabs((whole_mol_dg - sum_frag) / whole_mol_dg)
             logger.info(

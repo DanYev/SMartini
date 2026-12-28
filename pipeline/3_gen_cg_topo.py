@@ -66,6 +66,7 @@ if __name__ == "__main__":
         min_beads=n_beads, 
         max_beads=n_beads, 
         logp_file_name=CFG.logp_file or "logP_smi_extended.dat",
+        allow_web=CFG.allow_web,
         raw_molecule=raw_mol)
     cg_mol.process()
     

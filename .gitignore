@@ -102,6 +102,13 @@ metrics/free_energy/*.py[cod]
 **/fe_legs.csv
 **/wasserstein_terms.csv
 **/dhdl_profiles/
+
+# ---- Training ----
+training/molecules/
+training/slurm_logs/
+training/pipeline_base_config.yaml
+training/cg_summary.csv
+training/failed.csv
 *.xtc
 *.trr
 *.edr
