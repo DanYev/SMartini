@@ -30,6 +30,14 @@ max_mappings_to_keep: 500          # Keep top mappings to avoid combinatorial ex
 max_bead_size: 5
 max_ring_bead_size: 3
 logp_file: null                     # Optional absolute path to a logP lookup table; null uses smartini/logP_smi_extended.dat
+allow_web: false                    # Default offline: use local table + Wildman-Crippen fallback instead of vcclab.org
+# Optional GNN bead-type optimizer after initial assignment:
+#   - null / "none" to disable
+#   - model name under smartini/gnn_models/<name>/best_model.pt:
+#       delta_s4 (default), delta_s2_p03, disc_s4, disc_s2_p03
+#   - or an explicit path to a .pt checkpoint
+bead_gnn_model: delta_s4
+bead_gnn_max_step: null
 
 # -----------------------------------------------------------------------------
 # Working folders
@@ -65,19 +73,23 @@ cg_selection: all
 # Refinement settings (Fitting, filtering, and optimization)
 # -----------------------------------------------------------------------------
 temperature: 300.0
-fc_scale: 0.4                       # Scaling factor for initial force constants to roughly account for coupling of the potentials
+fc_scale: 0.6                       # Scaling factor for initial force constants to roughly account for coupling of the potentials
 # Lower and upper ranges for bond constants
 bond_k_lower: 2000.0                
 bond_k_upper: 50000.0
+lincs_max_rho: 0.85                 # Max LINCS spectral radius rho(A); demote constraints to bonds above this
 angle_k_lower: 3.0
 angle_k_upper: 2000.0
+reb_k_lower: 25.0                   # Minimum safe force constant (kJ/mol) for funct=10 restricted-bending angles
+reb_barrier_kj: 20.0                # Minimum ReB barrier (kJ/mol) at reb_wall_deg to prevent 1/sin^3 blow-up
+reb_wall_deg: 170.0                 # Angular wall (deg) for ReB stability check
 dihedral_k_lower: 0.0
 dihedral_k_upper: 1000.0
 # Dihedrals
 ill_defined_angle_cutoff: 160.0     # Will use type 11 dihedrals if one of the base angles is ill defined
 type9_max_n: 6                      # Max number of harmonics for type 9 dihedrals
 use_type11_for_linear: true         # Whether to use type 11 dihedrals for linear angles
-scale_by_sin3_for_type11: false     # Whether to scale type 11 dihedrals by sin^3(theta)
+scale_by_sin3_for_type11: false     # Keep false: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
 # Histograms
 nbins: 120
 min_prob: 1.0e-12

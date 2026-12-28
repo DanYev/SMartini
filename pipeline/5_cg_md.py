@@ -1,7 +1,13 @@
 import logging
+import re
 import shutil
 import sys
 from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import smartini
 import MDAnalysis as mda
 from smartini.utils import cd, clean_dir, get_ntomp, gmx
@@ -25,7 +31,7 @@ sysdir = CFG.wdir
 outdir = CFG.mol_dir
 sysname = CFG.cg_sysname
 runname = CFG.cg_runname
-data_dir = Path(__file__).resolve().parent / "smartini" / "cgmd_params"
+data_dir = Path(smartini.__file__).resolve().parent / "cgmd_params"
 
 # Compute NSTEPS from config
 NSTEPS = int(CFG.cg_total_time_ns * 1e3 / CFG.cg_dt)
@@ -62,7 +68,6 @@ def setup(sysdir, sysname):
         "martini_v3.0.0_phospholipids_v1.itp",
         "martini_v3.0.0_nucleobases_v1.itp",
         "martini_v3.0.0_sugars_v2.itp",
-        "martini_v3.0.0_small_molecules_v2.itp",
     ]
     copied_ff_files = []
     for ff_name in preferred_ff_order:
@@ -108,7 +113,7 @@ def setup(sysdir, sysname):
         raise FileNotFoundError(f"Missing solvent structure file: {solvent}")
 
     with cd(root):
-        gmx("editconf", f=solupdb, o=solupdb, d="1.0", bt="cubic")
+        gmx("editconf", f=solupdb, o=solupdb, d="1.5", bt="cubic")
         gmx("solvate", cp=solupdb, cs=solvent, p=systop, o=syspdb, radius="0.17")
         if (mdpdir / "ions.mdp").exists():
             gmx("grompp", f=mdpdir / "ions.mdp", c=syspdb, p=systop, o="ions.tpr")
@@ -117,6 +122,7 @@ def setup(sysdir, sysname):
 
     u_system = mda.Universe(str(syspdb))
     u_solute = mda.Universe(str(solupdb))
+    assert u_system.atoms is not None and u_solute.atoms is not None
     n_system = len(u_system.atoms)
     n_solute = len(u_solute.atoms)
     system_idx = list(range(1, n_system + 1))
@@ -138,7 +144,7 @@ def setup(sysdir, sysname):
             _write_group(ndx, "Solvent", solvent_idx)
 
     
-def md_npt(sysdir, sysname, runname, nsteps=NSTEPS): 
+def md_npt(sysdir, sysname, runname, nsteps=NSTEPS, dt=None):
     """Run CG energy minimization and production MD in GROMACS."""
     root = Path(sysdir).resolve() / sysname
     rundir = root / "mdrun"
@@ -157,6 +163,17 @@ def md_npt(sysdir, sysname, runname, nsteps=NSTEPS):
         src = data_dir / src_name
         if src.exists():
             shutil.copy(src, mdpdir / src_name)
+    if dt is not None:
+        md_mdp = mdpdir / "mdp_md.mdp"
+        if md_mdp.exists():
+            txt = md_mdp.read_text(encoding="utf-8")
+            txt = re.sub(
+                r"(?m)^(\s*dt\s*=\s*)[^\s;]+",
+                rf"\g<1>{float(dt):.4f}",
+                txt,
+            )
+            md_mdp.write_text(txt, encoding="utf-8")
+            logger.info("Overrode CG MD timestep dt = %.4f ps", float(dt))
     ntomp = get_ntomp()
     rundir.mkdir(parents=True, exist_ok=True)
     with cd(rundir):
@@ -180,11 +197,14 @@ def trjconv(sysdir, sysname, runname):
 
 if __name__ == "__main__":
     nsteps = -2
+    dt_override = None
     if "nsteps" in sys.argv:
         nsteps = int(sys.argv[sys.argv.index("nsteps") + 1])
+    if "dt" in sys.argv:
+        dt_override = float(sys.argv[sys.argv.index("dt") + 1])
     if "md" not in sys.argv:
         setup(sysdir, sysname)
-    md_npt(sysdir, sysname, runname, nsteps=nsteps)
+    md_npt(sysdir, sysname, runname, nsteps=nsteps, dt=dt_override)
     trjconv(sysdir, sysname, runname)
 
 

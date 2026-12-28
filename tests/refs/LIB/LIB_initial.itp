@@ -17,7 +17,7 @@
 4   TN5a  1   LIB    N04    4    0.0  36.0   ; C2, O2         ; C=O            ;          
 5   TN5d  1   LIB    N05    5    0.0  36.0   ; N2, C3         ; CN             ;          
 6   TN5d  1   LIB    N06    6    0.0  72.0   ; N3, C31        ; CN             ;          
-7   TP2d  1   LIB    P07    7    0.0  36.0   ; O3, C17        ; CO             ;          
+7   TN5d  1   LIB    N07    7    0.0  36.0   ; O3, C17        ; CO             ;          
 8   TN5d  1   LIB    N08    8    0.0  36.0   ; N4, C28        ; CN             ;          
 9   TC5   1   LIB    C09    9    0.0  36.0   ; C6, C7         ; C=C            ;          
 10  TC5   1   LIB    C10    10   0.0  36.0   ; C8, C13        ; C=C            ;          

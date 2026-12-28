@@ -8,13 +8,28 @@ import requests
 from collections import defaultdict
 from copy import deepcopy
 from itertools import chain
-from typing import Optional
+from typing import Any, Optional
 from bs4 import BeautifulSoup
 from rdkit import Chem, RDConfig
 from rdkit.Chem import AllChem, ChemicalFeatures, rdMolDescriptors, rdchem
 
 from .config import CFG
-from . import partitioning, output
+from . import nonbonded, output, partitioning
+from .nonbonded import (
+    DELTA_F_TYPES,
+    EXPLICIT_BEAD_OVERRIDES,
+    convert_log_k,
+    count_letters,
+    cyclic_smi_conversion,
+    determine_bead_type,
+    find_closest_logPvalue,
+    get_bead_types,
+    mad,
+    read_delta_f_types,
+    resolve_context_delta_f,
+    smi2alogps,
+    substruct2smi,
+)
 from .sanifix4 import AdjustAromaticNs
 from .topology import Topology, run_bartender
 
@@ -51,8 +66,11 @@ class CG_molecule:
 
     def __init__(self, molecule, mol_smi, molname,
         specify_beads=None, min_beads=None, max_beads=None,
-        use_vsites=True, symmetrize_rings=False, forcepred=True, raw_molecule=None,
-        bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat"):
+        use_vsites=True, symmetrize_rings: bool | list[int] | None = False, forcepred=True, raw_molecule=None,
+        bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat",
+        allow_web: bool = False,
+        bead_gnn_model: Optional[str] = None,
+        bead_gnn_max_step: Optional[int] = None):
         """Initialise and immediately run the full coarse-graining workflow.
 
         Parameters
@@ -99,35 +117,45 @@ class CG_molecule:
         self.use_vsites = use_vsites
         self.symmetrize_rings = symmetrize_rings
         self.forcepred = forcepred
+        self.allow_web = allow_web
+        if bead_gnn_model is not None and str(bead_gnn_model).strip().lower() not in ("", "none", "off", "false", "null"):
+            self.bead_gnn_model: Optional[str] = str(bead_gnn_model).strip()
+        else:
+            self.bead_gnn_model = None
+        self.bead_gnn_max_step = bead_gnn_max_step
         self.logp_file = os.path.join(os.path.dirname(__file__), logp_file_name)
         
         # Initialize state attributes
-        self.ha_list = None
-        self.ha_bonds = None
-        self.aa_coords = None
-        self.ring_atoms = None
-        self.ring_atoms_flat = None
-        self.is_arom = None
-        self.num_arom = None
-        self.hbond_a = None
-        self.hbond_d = None
-        self.list_bonds = None
-        self.neighbors = None
-        self.mapping = None
-        self.bead_names = []
-        self.bead_coords = []
-        self.ga_graph = None
-        self.aa_graph = None
+        self.ha_list: Any = None
+        self.ha_bonds: Any = None
+        self.aa_coords: Any = None
+        self.ring_atoms: list[list[int]] = []
+        self.ring_atoms_flat: list[int] = []
+        self.is_arom: bool = False
+        self.num_arom: int = 0
+        self.hbond_a: Any = None
+        self.hbond_d: Any = None
+        self.list_bonds: Any = None
+        self.neighbors: Any = None
+        self.mapping: Any = None
+        self.aa_mapping: list[Any] = []
+        self.max_attempts: int = 0
+        self.partitioning: dict[Any, Any] = {}
+        self.bead_names: list[Any] = []
+        self.bead_coords: list[Any] = []
+        self.ga_graph: Any = None
+        self.aa_graph: dict[str, Any] = {}
         # Initialize topology early so it can be updated throughout
         self.topology = Topology(molname=self.molname, mol_smi=self.smiles, nrexcl=2)
         self.force_map = False
 
         logger.info("Initiating coarse-graining for '%s' (forcepred=%s)", self.molname, self.forcepred)
         # INITIALIZE THE AA MOLECULE
-        logger.info("Embedding the AA molecule + MMFF optimization")
         self.molecule = Chem.Mol(self.molecule)
-        AllChem.EmbedMolecule(self.molecule, randomSeed=1)  # type: ignore[attr-defined]
-        AllChem.MMFFOptimizeMolecule(self.molecule, maxIters=1000, mmffVariant='MMFF94s')  # type: ignore[attr-defined]
+        if self.molecule.GetNumConformers() == 0:
+            logger.info("Embedding the AA molecule + MMFF optimization")
+            AllChem.EmbedMolecule(self.molecule, randomSeed=1)  # type: ignore[attr-defined]
+            AllChem.MMFFOptimizeMolecule(self.molecule, maxIters=1000, mmffVariant='MMFF94s')  # type: ignore[attr-defined]
         if not self.raw_molecule:
             self.raw_molecule = self.molecule  
         self.conformer = self.raw_molecule.GetConformer()
@@ -245,6 +273,7 @@ class CG_molecule:
                     hbonda=self.hbond_a,
                     hbondd=self.hbond_d,
                     logp_file=self.logp_file,
+                    allow_web=self.allow_web,
                 )
             except Exception as e:
                 continue  # If get_bead_types fails for any reason, skip to the next mapping
@@ -279,8 +308,62 @@ class CG_molecule:
             logger.info("Success mapping found on attempt %d", attempt)
             self.topology = topo
             self.build_topology(mapping)
+            if self.bead_gnn_model:
+                bead_types = self.refine_bead_types_with_gnn()
             self.update_topology(mapping, bead_types, attempt)
             break
+
+    def refine_bead_types_with_gnn(self) -> list[str]:
+        """Refine initial bead types using the configured constrained GNN checkpoint."""
+        from .bead_gnn import refine_bead_types
+
+        assert self.bead_gnn_model is not None
+        init_types = list(self.topology.types[: self.topology.nbeads])
+        cg_edges: list[tuple[int, int, float, int, int, int]] = []
+        for entry in self.topology.bonds:
+            is_diag = 1 if any(isinstance(x, str) and "ring_diagonal" in x for x in entry) else 0
+            cg_edges.append((int(entry[0]), int(entry[1]), float(entry[3]), 1, 0, is_diag))
+        for entry in self.topology.constraints:
+            is_diag = 1 if any(isinstance(x, str) and "ring_diagonal" in x for x in entry) else 0
+            cg_edges.append((int(entry[0]), int(entry[1]), float(entry[3]), 0, 1, is_diag))
+
+        new_types = refine_bead_types(
+            self.raw_molecule,
+            self.aa_mapping,
+            init_types,
+            cg_edges,
+            ring_beads=self.topology.ringbeads,
+            model_path=self.bead_gnn_model,
+            max_step=self.bead_gnn_max_step,
+        )
+        changes = self.topology.apply_bead_types(new_types, origin_prefix="gnn")
+        self.bead_names = list(self.topology.names)
+
+        if changes:
+            df_map = read_delta_f_types()
+            if all(bt in df_map for bt in init_types) and all(bt in df_map for bt in new_types):
+                dg_before = sum(df_map[bt] for bt in init_types)
+                dg_after = sum(df_map[bt] for bt in new_types)
+                logger.info(
+                    "GNN (%s) refined %d/%d beads: %s | additive ΔG: %.2f -> %.2f kJ/mol",
+                    self.bead_gnn_model,
+                    len(changes),
+                    len(init_types),
+                    ", ".join(f"{idx+1}:{old}->{new}" for idx, old, new in changes),
+                    dg_before,
+                    dg_after,
+                )
+            else:
+                logger.info(
+                    "GNN (%s) refined %d/%d beads: %s",
+                    self.bead_gnn_model,
+                    len(changes),
+                    len(init_types),
+                    ", ".join(f"{idx+1}:{old}->{new}" for idx, old, new in changes),
+                )
+        else:
+            logger.info("GNN (%s) kept all %d initial bead types unchanged.", self.bead_gnn_model, len(init_types))
+        return new_types
 
 
     def extract_features(self):
@@ -534,7 +617,7 @@ class CG_molecule:
         wc_log_p = rdMolDescriptors.CalcCrippenDescriptors(self.molecule)[0]
         # Get SMILES string of entire molecule
 
-        whole_mol_dg,_ = smi2alogps(self.forcepred, self.smiles, wc_log_p, "MOL", None, None, True) # AutoM3 change : None,None=converted_smi, real_smi not needed here
+        whole_mol_dg,_ = smi2alogps(self.forcepred, self.smiles, wc_log_p, "MOL", None, None, True, allow_web=self.allow_web) # AutoM3 change : None,None=converted_smi, real_smi not needed here
         if whole_mol_dg != 0:
             m_ad = math.fabs((whole_mol_dg - sum_frag) / whole_mol_dg)
             logger.info(
@@ -699,112 +782,6 @@ class CG_molecule:
         output.output_map(self.topology, map_file, to_ff=to_ff)
 
 
-def get_bead_types(mapping, molecule, hbonda, hbondd, logp_file=None, forcepred=True):
-    """Determine bead types based on smiles of the the atomistic bead fragment."""
-
-    logger.info("Determining bead types")
-    bead_types = []
-    bead_smiles = []
-    bead_atomnames = []
-    charges = []
-    
-    # Initialize a dictionary to keep track of the count for each element
-    element_counts = defaultdict(int)
-    atomnames = []
-    for atom in molecule.GetAtoms():
-        symbol = atom.GetSymbol()
-        # Increment the count for this specific element type
-        element_counts[symbol] += 1
-        # Combine the symbol with its specific count
-        atom_name = f"{symbol}{element_counts[symbol]}"
-        atomnames.append(atom_name)
-
-    for idx, bead in enumerate(mapping):
-        smi_frag, wc_log_p, charge, converted_smi, real_smi = substruct2smi(bead, molecule)
-        logger.info("Bead %d/%d: atoms=%s, SMILES=%s, charge=%s", idx + 1, len(mapping), bead, smi_frag, charge)
-        if "." in smi_frag:
-            logger.info((f"Fragment SMILES contains a dot ('.'), your atoms in bead {bead}: {smi_frag} are disconnected. "
-            "Skipping to the next one."))
-            raise ValueError
-
-        if charge == 0:
-            alogps, logp_origin = smi2alogps(forcepred, smi_frag, wc_log_p, idx + 1, converted_smi, real_smi, logp_file)
-        else:
-            alogps = 0.0
-            logp_origin = "; Charged fragment"
-
-        hbond_a_flag = sum(1 for at in hbonda if at in bead)
-        hbond_d_flag = sum(1 for at in hbondd if at in bead)
-
-        ring_atoms = molecule.GetRingInfo().AtomRings()
-        ring_atoms_flat = [at for ring in ring_atoms for at in ring]
-        in_ring = any(at in ring_atoms_flat for at in bead)
-
-        bead_type = determine_bead_type(alogps, charge, hbond_a_flag, hbond_d_flag, in_ring, smi_frag)
-
-        atomsnames_str = ", ".join(atomnames[idx] for idx in bead)
-
-        bead_types.append(bead_type)
-        bead_smiles.append(smi_frag)
-        bead_atomnames.append(atomsnames_str)
-        charges.append(charge)
-
-    return bead_types, bead_smiles, bead_atomnames, charges
-
-
-def substruct2smi(bead, molecule, at_counts={}):
-    """Substructure to smiles conversion; also output Wildman-Crippen log_p;
-    and charge of group."""
-    logger.debug("Entering substruct2smi() for bead %d", bead)
-    frag = rdchem.EditableMol(molecule)
-
-    num_atoms = molecule.GetNumAtoms()
-    # First delete all hydrogens
-    for i in range(num_atoms):
-        if molecule.GetAtomWithIdx(i).GetSymbol() == "H":
-            # find atom from coordinates
-            submol = frag.GetMol()
-            for j in range(submol.GetNumAtoms()):
-                if (
-                    molecule.GetConformer().GetAtomPosition(i)[0]
-                    == submol.GetConformer().GetAtomPosition(j)[0]
-                ):
-                    frag.RemoveAtom(j)
-    n_heavy = frag.GetMol().GetNumAtoms()
-    
-    # Then heavy atoms that aren't part of the CG bead #(except those
-    # involved in the same ring).
-    for atom_idx in range(n_heavy):
-        if atom_idx not in bead: # AutoM3 change
-            # find atom from coordinates
-            submol = frag.GetMol()
-            for j in range(submol.GetNumAtoms()):
-                if (
-                    molecule.GetConformer().GetAtomPosition(atom_idx)[0]
-                    == submol.GetConformer().GetAtomPosition(j)[0]
-                ):
-                    frag.RemoveAtom(j)
-    # Wildman-Crippen log_p
-    wc_log_p = rdMolDescriptors.CalcCrippenDescriptors(frag.GetMol())[0]
-    # Charge -- look at atoms that are only part of the bead (no ring rule)
-    chg = 0
-    for i in bead:
-        chg += molecule.GetAtomWithIdx(i).GetFormalCharge()
-
-    smi = Chem.MolToSmiles(Chem.rdmolops.AddHs(frag.GetMol(), addCoords=True))
-    ### AutoM3 ###
-    atoms_in_smi = ""
-    converted_smi = False
-    real_smi = None
-    if "c" in smi or "n" in smi or "s" in smi:
-        converted_smi = True
-        real_smi = smi
-        smi = cyclic_smi_conversion(smi)
-    # fragment smi: Nc1ncnn1 ---------> FAILURE! Need to fix this Andrew! For now, just a hackish soln:
-    # smi = smi.lower() if smi.islower() else smi.upper()
-    return smi, wc_log_p, chg, converted_smi, real_smi
-
-
 def letter_occurrences(string):
     """Count letter occurences"""
     frequencies = defaultdict(lambda: 0)
@@ -812,19 +789,6 @@ def letter_occurrences(string):
         if character.isalnum():
             frequencies[character.upper()] += 1
     return frequencies
-
-
-def cyclic_smi_conversion(smi): # AutoM3 function
-    """ Function for converting cyclic atoms in smiles from upper case to lower for them being accepted by rdkit and not raise error : 
-    rdkit.Chem.rdchem.AtomKekulizeException: non-ring atom 0 marked aromatic
-    """
-    smi = smi.replace("ccc","CC=C")
-    smi = smi.replace("cc","C=C")
-    smi = smi.replace("c","C")
-    smi = smi.replace("n","N")
-    smi = smi.replace("s","S")
-    smi = smi.replace("o","O")
-    return (smi)
 
 
 def find_closest_key(dictionary, target_value): # AutoM3 function
@@ -888,6 +852,8 @@ def gen_molecule_smi(smi):
             errval = 1
     # Continue
     logger.debug("Adding hydrogens + embedding + UFF optimization")
+    if molecule is None:
+        raise ValueError(f"Could not parse SMILES: {smi}")
     molecule = Chem.AddHs(molecule)
     AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # type: ignore[attr-defined]  # Set Seed for random coordinate generation = 1.
     try:
@@ -906,6 +872,8 @@ def gen_molecule_sdf(sdf):
     suppl = Chem.SDMolSupplier(sdf)
     logger.debug("SDF supplier length: %d", len(suppl))
     molecule = suppl[0]
+    if molecule is None:
+        raise ValueError(f"Could not read molecule from SDF: {sdf}")
     logger.debug("Sanitizing RDKit Mol from SDF")
     Chem.SanitizeMol(molecule)
     logger.debug("Adding hydrogens + embedding + UFF optimization")
@@ -925,96 +893,6 @@ def get_charge(molecule):
     return Chem.rdmolops.GetFormalCharge(molecule)
 
 
-def find_closest_logPvalue(value, keyslist, in_ring): ### AutoM3 ###
-    closest_key = None
-    closest_diff = float('inf')
-    dict=read_delta_f_types()
-    for key in keyslist:
-        if key in dict:
-            diff = mad(key,value,in_ring)
-            #diff = abs(value - dict[key])
-            if diff < closest_diff:
-                closest_key = key
-                closest_diff = diff
-    return closest_key
-
-
-def determine_bead_type(delta_f, charge, hbonda, hbondd, in_ring, smi_frag): ### AutoM3 ###
-    """Determine CG bead type from delta_f value, charge,
-    and hbond acceptor, and donor"""
-    bead_type: Optional[str] = None
-    if charge < -2 or charge > +2:
-        logger.error("Charge is too large: %s" % charge)
-        exit(1)
-    #smi_frag = ''.join(char for char in smi_frag if char.isalpha() and char!='H')
-    if charge != 0:
-        if charge == -2 or charge == -2:
-            if count_letters(str(smi_frag)) == 2:
-                bead_type = "TD"
-            if count_letters(str(smi_frag)) == 3:
-                bead_type = "SD"
-            if count_letters(str(smi_frag)) > 3:
-                bead_type = " D"
-        else:
-            # The compound has a +/- charge -> Q type
-            othertypes_Q = []
-            if count_letters(str(smi_frag)) == 2:
-                othertypes_Q = ["TQ1", "TQ2", "TQ3", "TQ4", "TQ5",]
-            if count_letters(str(smi_frag)) == 3:
-                othertypes_Q = ["SQ1", "SQ2", "SQ3", "SQ4", "SQ5",]
-            if count_letters(str(smi_frag)) > 3:
-                othertypes_Q = ["Q1", "Q2", "Q3", "Q4", "Q5",]
-            bead_type = find_closest_logPvalue(delta_f, othertypes_Q, in_ring)
-
-    else:
-        # Neutral group
-        if hbonda > 0 or hbondd > 0:
-            other_types_NPa = []
-            other_types_NPd = []
-            if count_letters(str(smi_frag)) == 2:
-                other_types_NPa = ["TN1a", "TN2a", "TN3a", "TN4a", "TN5a", "TN6a", "TP1a", "TP2a", "TP3a", "TP4a", "TP5a", "TP6a"]
-                other_types_NPd = ["TN1d", "TN2d", "TN3d", "TN4d", "TN5d", "TN6d", "TP1d", "TP2d", "TP3d", "TP4d", "TP5d", "TP6d"]
-            if count_letters(str(smi_frag)) == 3:
-                other_types_NPa = ["SN1a", "SN2a", "SN3a", "SN4a", "SN5a", "SN6a", "SP1a", "SP2a", "SP3a", "SP4a", "SP5a", "SP6a"]
-                other_types_NPd = ["SN1d", "SN2d", "SN3d", "SN4d", "SN5d", "SN6d", "SP1d", "SP2d", "SP3d", "SP4d", "SP5d", "SP6d"]
-            if count_letters(str(smi_frag)) > 3:
-                other_types_NPa = ["N1a", "N2a", "N3a", "N4a", "N5a", "N6a", "P1a", "P2a", "P3a", "P4a", "P5a", "P6a"]
-                other_types_NPd = ["N1d", "N2d", "N3d", "N4d", "N5d", "N6d", "P1d", "P2d", "P3d", "P4d", "P5d", "P6d"]
-
-            if hbonda > 0 and hbondd == 0:
-                bead_type = find_closest_logPvalue(delta_f, other_types_NPa, in_ring)
-            if hbonda >= 0 and hbondd > 0:
-                bead_type = find_closest_logPvalue(delta_f, other_types_NPd, in_ring)
-
-        else:
-            # all other cases. Simply find the atom type that's closest in
-            # free energy.
-
-            other_types = []
-            if count_letters(str(smi_frag)) == 2:
-                other_types = ["TP6", "TP5", "TP4", "TP3", "TP2", "TP1", "TC6", "TC5", "TC4", "TC3", "TC2", "TC1", "TN6", "TN5", "TN4", "TN3", "TN2", "TN1"]
-                if not in_ring: other_types.remove("TC5")
-
-            if count_letters(str(smi_frag)) == 3:
-                other_types = ["SP6", "SP5", "SP4", "SP3", "SP2", "SP1", "SC6", "SC5", "SC4", "SC3", "SC2", "SC1", "SN6", "SN5", "SN4", "SN3", "SN2", "SN1"]
-
-            if count_letters(str(smi_frag)) > 3:
-                other_types = ["P6", "P5", "P4", "P3", "P2", "P1", "C6", "C5", "C4", "C3", "C2", "C1", "N6", "N5", "N4", "N3", "N2", "N1"]
-
-            bead_type = find_closest_logPvalue(delta_f, other_types, in_ring)
-            #logger.debug("closest type: %s; error %7.4f" % (bead_type, min_error))
-    
-    for hal in ["Cl", "Br", "F", "I"]:
-        if hal in str(smi_frag):
-            other_types = []
-            if count_letters(str(smi_frag)) == 2: other_types = ["TX4", "TX3", "TX2", "TX1"]
-            if count_letters(str(smi_frag)) == 3: other_types = ["SX4", "SX3", "SX2", "SX1"]
-            if count_letters(str(smi_frag)) > 3: other_types = ["X4", "X3", "X2", "X1"]
-            bead_type = find_closest_logPvalue(delta_f, other_types, in_ring)
-
-    return bead_type
-
-
 def get_mass(smi): # AutoM3
     """Gets real mass of atoms in smile code"""
     smi_mass=0
@@ -1030,169 +908,6 @@ def get_mass(smi): # AutoM3
         else:  # Skip unknown characters
             i += 1
     return smi_mass
-
-
-def smi2alogps(forcepred, smi, wc_log_p, bead, converted_smi, real_smi, logp_file=None, trial=False): 
-    """
-    Returns water/octanol partitioning free energy according to ALOGPS
-    AutoM3 : Returns water/octanol partitioning free energy defined empiricaly from customized database
-    """
-    logger.debug("Entering smi2alogps()")
-
-    ## AutoM3 ###
-    if not logp_file:
-        logp_file = os.path.join(os.path.dirname(__file__), 'logP_smi_extended.dat')
-    found_smi = False
-    if bead != "MOL":
-        logP_data = {}
-        if converted_smi:
-            smi=real_smi
-
-        # Check if logp_file is a valid file name
-        if isinstance(logp_file, str) and logp_file:
-            try:
-                with open(logp_file) as f:
-                    for line in f:
-                        (key, val) = line.rstrip().split()
-                        logP_data[key] = float(val)
-            except Exception as e:
-                logger.error(f"An error occurred while reading the logP file: {e}")
-        else:
-            logger.error(f"Invalid file name: {logp_file}")
-        
-        log_p = 0.0
-        for smiles, logp in logP_data.items():
-            if smiles == smi:
-                log_p = float(logp)
-                found_smi = True
-                return (log_p, "")
-                #break
-
-    if not found_smi:
-        if converted_smi:
-            smi=real_smi
-        req = ""
-        soup = ""
-        try:
-            session = requests.session()
-            url = "http://vcclab.org/web/alogps/calc?SMILES=" + str(smi.replace("#", "%23"))
-            logger.info("[bead %s] Sending to server: SMILES=%s", str(bead), str(smi))
-            logger.debug("Calling %s", url)
-            req = session.get(url, timeout=15)
-            logger.info("[bead %s] Server responded (status=%s, content_length=%s)", str(bead), req.status_code, len(req.content) if req.content else 0)
-        except requests.exceptions.Timeout:
-            logger.error("[bead %s] Server request TIMED OUT after 15s for SMILES=%s", str(bead), str(smi))
-            print("Error. Timeout connecting to vcclab.org for SMILES: %s" % smi)
-            if forcepred:
-                log_p = wc_log_p
-                logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
-                return (convert_log_k(log_p), "; Wildman-Crippen (server timeout)")
-            else:
-                log_p = 0.0
-                return (convert_log_k(log_p), "; ALOGPS undefined (server timeout)")
-        except requests.exceptions.ConnectionError:
-            logger.error("[bead %s] Connection error to vcclab.org for SMILES=%s", str(bead), str(smi))
-            print("Error. Can't reach vcclab.org to estimate free energy for SMILES: %s" % smi)
-            if forcepred:
-                log_p = wc_log_p
-                logger.warning("[bead %s] Falling back to Wildman-Crippen prediction: %s", str(bead), str(log_p))
-                return (convert_log_k(log_p), "; Wildman-Crippen (connection error)")
-            else:
-                log_p = 0.0
-                return (convert_log_k(log_p), "; ALOGPS undefined (connection error)")
-        except:
-            logger.error("[bead %s] Unexpected error for SMILES=%s", str(bead), str(smi))
-            print("Error. Can't reach vcclab.org to estimate free energy.")
-            exit(1)
-        try:
-            doc = BeautifulSoup(req.content, "lxml")
-        except Exception:
-            raise
-        try:
-            soup = doc.prettify()
-        except:
-            print("Error with BeautifulSoup prettify")
-            exit(1)
-        found_mol_1 = False
-        log_p = None
-        for line in soup.split("\n"):
-            line = line.split()
-            if "mol_1" in line:
-                log_p = float(line[line.index("mol_1") + 1])
-                found_mol_1 = True
-                break
-        logger.debug("[bead %s] Server response parsed, found_mol_1=%s, log_p=%s", str(bead), str(found_mol_1), str(log_p))
-        if not found_mol_1:
-            # If we're forcing a prediction, use Wildman-Crippen
-            if forcepred:
-                if trial:
-                    wrn = (
-                        "; Warning: bead ID "
-                        + str(bead)
-                        + " predicted from Wildman-Crippen. Fragment "
-                        + str(smi)
-                        + "\n"
-                    )
-                    sys.stderr.write(wrn)
-                log_p = wc_log_p
-            else:
-                log_p = 0.0
-                # print("ALOGPS can't predict fragment: %s" % smi)
-                # exit(1)
-        logger.debug("logp value: %7.4f" % log_p)
-        return (convert_log_k(log_p),"; ALOGPS defined bead")
-
-
-def convert_log_k(log_k):
-    """Convert log_{10}K to free energy (in kJ/mol)"""
-    val = 0.008314 * 300.0 * log_k / math.log10(math.exp(1))
-    logger.debug("free energy %7.4f kJ/mol" % val)
-    return val
-
-
-def mad(bead_type, delta_f, in_ring=False):
-    """Mean absolute difference between bead type and delta_f"""
-    # logger.debug('Entering mad()')
-    delta_f_types = read_delta_f_types()
-    return math.fabs(delta_f_types[bead_type] - delta_f)
-
-
-def count_letters(s): ### AutoM3 ###
-    """ Counting atoms in SMILES code """
-    count = 0
-    i = 0
-    while i < len(s):
-        if s[i:i+2] in ["Cl", "Br"]:
-            count += 1
-            i += 2
-        elif s[i].isalpha():
-            count += 1
-            i += 1
-        else:
-            i += 1
-    return count
-
-
-def read_delta_f_types():
-    """
-    AutoM3 : New data for Martini 3 Force Field, from SI https://doi.org/10.1038/s41592-021-01098-3
-    Returns delta_f types dictionary
-    """
-    delta_f_types = dict()
-    delta_f_types = {"C1":18.9,"C2":14.8,"C3":13.8,"C4":13.4,"C5":11.2,"C6":10.1,"N1":8.1,"N2":5.6,"N3":1.8,"N4":2.2,"N5":0.0,"N6":-1.1,"P1":-2.0,"P2":-3.8,"P3":-5.1,"P4":-7.4,"P5":-9.1,
-                     "P6":-9.2,"X1":14.3,"X2":12.7,"X3":13.9,"X4":8.7,"N1d":10.7,"N1a":10.7,"N2d":7.8,"N2a":7.8,"N3d":3.8,"N3a":3.8,"N4d":4.3,"N4a":4.3,"N5d":2.2,"N5a":2.2,"N6d":1.0,
-                     "N6a":1.0,"P1d":0.2,"P1a":0.2,"P2a":-1.9,"P2d":-1.9,"P3d":-3.5,"P3a":-3.5,"P4d":-5.1,"P4a":-5.1,"P5d":-7.0,"P5a":-7.0,"P6d":-7.4,"P6a":-7.4,"Q1":-10.9,"Q2":-15.1,
-                     "Q3":-17.4,"Q4":-18.8,"Q5":-23.0," D":-26.8,
-                     "SC1":14.2,"SC2":9.9,"SC3":9.2,"SC4":8.4,"SC5":6.3,"SC6":5.3,"SN1":3.6,"SN2":2.1,"SN3":-1.8,"SN4":-0.9,"SN5":-3.6,"SN6":-4.2,"SP1":-5.2,"SP2":-6.9,"SP3":-7.7,"SP4":-9.8,"SP5":-11.8,
-                     "SP6":-12.0,"SX1":9.4,"SX2":7.2,"SX3":8.0,"SX4":4.3,"SN1d":6.0,"SN1a":6.0,"SN2d":3.8,"SN2a":3.8,"SN3d":0.2,"SN3a":0.2,"SN4d":1.1,"SN4a":1.1,"SN5d":-1.0,"SN5a":-1.0,"SN6d":-2.5,
-                     "SN6a":-2.5,"SP1d":-3.7,"SP1a":-3.7,"SP2d":-5.4,"SP2a":-5.4,"SP3d":-6.1,"SP3a":-6.1,"SP4d":-7.8,"SP4a":-7.8,"SP5d":-9.5,"SP5a":-9.5,"SP6d":-9.6,"SP6a":-9.6,"SQ1":-10.6,"SQ2":-14.3,
-                     "SQ3":-18.0,"SQ4":-18.2,"SQ5":-18.2,"SD":-36.4,
-                     "TC1":12.0,"TC2":7.8,"TC3":6.7,"TC4":6.4,"TC5":4.5,"TC6":3.6,"TN1":2.3,"TN2":0.3,"TN3":-3.1,"TN4":-2.9,"TN5":-4.9,"TN6":-6.1,"TP1":-7.2,"TP2":-8.8,"TP3":-9.8,"TP4":-12.1,"TP5":-15.2,
-                     "TP6":-14.8,"TX1":7.6,"TX2":5.2,"TX3":5.4,"TX4":2.7,"TN1d":3.9,"TN1a":3.9,"TN2d":2.3,"TN2a":2.3,"TN3d":-1.4,"TN3a":-1.4,"TN4d":-1.2,"TN4a":-1.2,"TN5d":-2.8,"TN5a":-2.8,"TN6d":-4.1,
-                     "TN6a":-4.1,"TP1d":-5.0,"TP1a":-5.0,"TP2d":-6.8,"TP2a":-6.8,"TP3d":-7.8,"TP3a":-7.8,"TP4d":-9.5,"TP4a":-9.5,"TP5d":-13.2,"TP5a":-13.2,"TP6d":-12.7,"TP6a":-12.7,"TQ1":-14.2,"TQ2":-14.5,
-                     "TQ3":-18.7,"TQ4":-16.3,"TQ5":-17.0,"TD":-36.8
-                     }
-    return delta_f_types
 
 
 def sort_nested(lst):

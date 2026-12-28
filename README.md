@@ -12,7 +12,27 @@ A pipeline for generating and iteratively refining Martini 3 small-molecule topo
 
 SMartini runs an AA→CG fitting pipeline: initial mapping, atomistic sampling, Boltzmann inversion of bonded terms from AA simulations, CG simulation, and parameter updates based on CG-vs-AA distribution mismatch.
 
-The determination of non-bonded terms (bead types) is based on AutoMartini M3. However, CG topology generation is now much faster: initial topologies are generated in seconds, even for larger molecules such as chlorophyll (~64 heavy atoms). Bonded terms are determined from atomistic reference MD simulations.
+Initial non-bonded term (bead type) assignment is based on AutoMartini M3 and then refined by a hierarchical all-atom → coarse-grained neural network (GNN) to improve bead selection and experimental octanol–water $\Delta G$ agreement. CG topology generation is also much faster: initial topologies are generated in seconds, even for larger molecules such as chlorophyll (~64 heavy atoms). Bonded terms are determined from atomistic reference MD simulations.
+
+
+## Benchmark Results
+
+![SMartini benchmark metrics](doc/metrics_overview.png)
+
+Across our neutral small-molecule benchmark set, SMartini substantially outperforms both Mapper and AutoMartini (see comparison in `doc`):
+
+- **A — SASA:** Tight agreement between all-atom and SMartini solvent-accessible surface area (`n = 559`, `R² = 0.98`, `MAE = 0.25 nm²`).
+- **B — Octanol–Water Transfer Free Energy (ΔG):** Strong correlation with experimental ΔG (`n = 576`, `R² = 0.87`, `MAE = 3.19 kJ/mol`).
+- **C — Bonded Distributions (Normalized Wasserstein Distance, W₁):** Low AA-vs-CG mismatch across `n = 546` molecules — bonds median `0.025` (`n = 2003`, `7 > 0.20`), angles median `0.005` (`n = 3949`, `17 > 0.20`), and dihedrals median `0.021` (`n = 5403`, `619 > 0.20`). Violins are capped at `0.20` for readability; medians and counts reflect all terms.
+
+There are definitely still outliers—particularly in flexible dihedrals and a handful of transfer free energies—and we are actively working on improving them. We will also be adding more metric evaluations as the benchmark grows.
+
+### Bead-Type Refinement (GNN) & Datasets
+
+To improve bead assignment and experimental octanol–water $\Delta G$ agreement, SMartini refines initial bead types with a hierarchical all-atom → coarse-grained Graph Neural Network (`smartini/bead_gnn.py`) trained on **16,283** unique neutral organic molecules (disjoint by InChIKey from the 600-compound benchmark test set) compiled from:
+
+- **OPERA** (`LogP_QR` and `LogP_2.9`): Mansouri et al., *J. Cheminform.* 10, 10 (2018) — https://github.com/kmansouri/OPERA (doi:[10.1186/s13321-018-0263-1](https://doi.org/10.1186/s13321-018-0263-1))
+- **QsarDB** (`Q13-16-0059` TerraQSAR, `Q17-16-0016`, `Q13-16-0061` Pesticides): Ruusmann, Sild & Maran, *J. Cheminform.* 7, 32 (2015) — https://qsardb.org/ (doi:[10.1186/s13321-015-0082-6](https://doi.org/10.1186/s13321-015-0082-6))
 
 
 ## Installation
@@ -41,14 +61,15 @@ bash martinize_ligand.sh <MOLNAME>
 
 This runs the following scripts:
 
-- `1_gen_cg_topo.py` — Initial CG topology generation
-- `2_aa_md.py` — Atomistic reference simulation
-- `3_boltz_inv.py` — Initial bonded-parameter fit from AA data
+- `1_aa_md.py` — Atomistic reference simulation (OpenMM solvation + NPT MD)
+- `2_preprocess_ligand.py` — Ligand SDF/SMILES preprocessing and ring info summary
+- `3_gen_cg_topo.py` — Initial CG topology generation
+- `4_boltz_inv.py` — Initial bonded-parameter fit from AA data
 
 Then, the bonded parameters are updated in iterative cycles (3 by default):
 
-- `4_cg_md.py` — CG simulation with the current topology
-- `5_cgmd_upd.py` — Bonded parameter update based on CG MD
+- `5_cg_md.py` — CG simulation with the current topology
+- `6_cgmd_upd.py` — Bonded parameter update based on CG MD
 
 ## Other Martini 3 related work
 

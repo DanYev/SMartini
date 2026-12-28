@@ -1,6 +1,7 @@
 import logging
 import pickle
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -893,7 +894,7 @@ def _common_bins(aa_vals, cg_vals, bins=HIST_BINS_LINEAR):
 
 
 def _add_overlay_legend(fig, include_itp: bool = False):
-    handles = [
+    handles: list[Any] = [
         Patch(facecolor=AA_HIST_COLOR, edgecolor="black", alpha=0.55, label="AA"),
         Patch(facecolor=CG_HIST_COLOR, edgecolor="black", alpha=0.55, label="CG"),
     ]
@@ -909,7 +910,7 @@ def _add_overlay_legend(fig, include_itp: bool = False):
     )
 
 
-def _plot_hist_pair(ax, aa_vals, cg_vals, bins=HIST_BINS_LINEAR, hist_range=None):
+def _plot_hist_pair(ax, aa_vals, cg_vals, bins: Any = HIST_BINS_LINEAR, hist_range=None):
     if aa_vals is not None:
         ax.hist(
             aa_vals,
@@ -998,7 +999,7 @@ def _compute_stats(values, value_type, dihedral_center=None):
 def _save_or_show(output_file, suffix):
     if output_file:
         base = Path(output_file).stem if isinstance(output_file, (str, Path)) else "internal_coords"
-        out_path = Path(output_file).parent / f"{base}_{suffix}.png" if isinstance(output_file, (str, Path)) else f"{suffix}.png"
+        out_path = Path(output_file).parent / f"{base}_{suffix}.png" if isinstance(output_file, (str, Path)) else Path(f"{suffix}.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         logger.info("Saving %s plot to %s", suffix, out_path)
         plt.savefig(out_path, bbox_inches="tight")

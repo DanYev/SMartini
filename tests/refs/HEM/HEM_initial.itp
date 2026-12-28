@@ -18,7 +18,7 @@
 5   SC4   1   HEM    C05    5    0.0  54.0   ; C6, C10, C11   ; CCC            ;          
 6   TC4   1   HEM    C06    6    0.0  36.0   ; C7, C9         ; CC             ;          
 7   TN6d  1   HEM    N07    7    0.0  36.0   ; C8, N1         ; CN             ;          
-8   SN6d  1   HEM    N08    8    0.0  54.0   ; C12, O1, O2    ; OC=O           ;          
+8   SP2d  1   HEM    P08    8    0.0  54.0   ; C12, O1, O2    ; OC=O           ;          
 9   SC4   1   HEM    C09    9    0.0  54.0   ; C14, C15, C17  ; CC=C           ;          
 10  TN6a  1   HEM    N10    10   0.0  36.0   ; C16, N2        ; CN             ;          
 11  TC4   1   HEM    C11    11   0.0  36.0   ; C18, C19       ; C=C            ;          
@@ -28,7 +28,7 @@
 15  TC3   1   HEM    C15    15   0.0  36.0   ; C28, C31       ; CC             ;          
 16  SC3   1   HEM    C16    16   0.0  54.0   ; C29, C32, C33  ; CCC            ;          
 17  TN6a  1   HEM    N17    17   0.0  36.0   ; C30, N4        ; CN             ;          
-18  SN6d  1   HEM    N18    18   0.0  54.0   ; C34, O3, O4    ; OC=O           ;          
+18  SP2d  1   HEM    P18    18   0.0  54.0   ; C34, O3, O4    ; OC=O           ;          
 
 
 [bonds]

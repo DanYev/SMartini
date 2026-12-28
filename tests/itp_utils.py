@@ -11,7 +11,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TESTS_DIR.parent
 REFS_DIR = TESTS_DIR / "refs"
 OUTPUT_DIR = TESTS_DIR / "output"
-PIPELINE_SCRIPT = REPO_ROOT / "1_gen_cg_topo.py"
+PIPELINE_SCRIPT = REPO_ROOT / "pipeline" / "3_gen_cg_topo.py"
 
 _SECTION_HEADER_RE = re.compile(r"^\s*\[\s*(?P<name>[^\]]+?)\s*\]\s*$")
 

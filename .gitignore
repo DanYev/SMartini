@@ -1,7 +1,9 @@
+analysis/
+datasets/
 ligands/
 output/
+pdf/
 protein_systems/
-analysis/
 slurm*
 systems/
 tmp/
@@ -14,6 +16,8 @@ tmp/
 *.pkl
 aa*.png
 *.png
+!doc/metrics_overview.png
+!doc/fig_benchmark_comparison.png
 
 # ---- Python ----
 __pycache__/
@@ -81,3 +85,22 @@ slurm*.err
 **/systems/
 **/aa_md*/
 **/cg_md*/
+
+smartini/gnn_models/*/history.csv
+smartini/gnn_models/*/val_predictions.csv
+smartini/gnn_models/*/plots/
+*.xtc
+*.trr
+*.edr
+*.tpr
+*.cpt
+*.xvg
+mdout.mdp
+\#*\#
+step*.pdb
+
+# ---- Independent local repos (pushed separately, untracked in main repo) ----
+metrics/
+misc/
+paper/
+training/

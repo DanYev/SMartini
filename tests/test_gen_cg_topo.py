@@ -1,6 +1,6 @@
 """Regression tests for the initial CG topology generation step.
 
-Each molecule in ``tests/refs`` is run through ``1_gen_cg_topo.py`` and the
+Each molecule in ``tests/refs`` is run through ``3_gen_cg_topo.py`` and the
 generated ITP is compared with the reference **one section at a time** (header,
 moleculetype, atoms, bonds, constraints, angles, dihedrals, exclusions,
 position_restraints, ...).  This makes a failure point directly at the part of
@@ -86,7 +86,7 @@ def test_initial_itp_has_same_sections_in_order(run_pipeline, molname):
 
 @pytest.mark.parametrize("molname", MOLECULES)
 def test_pipeline_writes_expected_files(run_pipeline, molname):
-    """All artifacts produced by 1_gen_cg_topo.py must exist under tests/output."""
+    """All artifacts produced by 3_gen_cg_topo.py must exist under tests/output."""
     out_dir = run_pipeline(molname)
 
     expected_files = [

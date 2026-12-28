@@ -193,14 +193,23 @@ def gmx(command, gmx_callable=None, **kwargs):
 
         gmx_callable = CFG.gmx_callable
 
-    if shutil.which(gmx_callable) is None and gmx_callable == "gmx_mpi":
-        if shutil.which("gmx") is not None:
-            gmx_callable = "gmx"
-            logger.info("gmx_mpi not found; falling back to gmx")
+    if shutil.which(gmx_callable) is None:
+        for fallback in ("gmx_mpi", "gmx"):
+            if fallback != gmx_callable and shutil.which(fallback) is not None:
+                logger.info("%s not found; falling back to %s", gmx_callable, fallback)
+                gmx_callable = fallback
+                break
 
     cmd = gmx_callable + " " + command + " " + _kwargs_to_str(**kwargs)
+    run_env = os.environ.copy()
+    if Path(gmx_callable).name == "gmx_mpi":
+        # OpenMPI builds without SLURM PMIx abort when SLURM/PMI vars are set
+        for key in list(run_env.keys()):
+            if key.startswith(("SLURM_", "PMI_", "PMIX_", "OMPI_", "PRTE_", "I_MPI_", "HYDRA_")):
+                run_env.pop(key, None)
+
     try:
-        sp.run(cmd.split(), input=clinput, text=cltext, check=True)
+        sp.run(cmd.split(), input=clinput, text=cltext, check=True, env=run_env)
     except sp.CalledProcessError as e:
         logger.error("GROMACS command failed with exit code %s", e.returncode)
         raise

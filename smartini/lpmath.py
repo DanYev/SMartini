@@ -14,7 +14,7 @@ import numpy as np
 from . import ligpar_cy  # type: ignore[attr-defined]
 from MDAnalysis import Universe
 from sklearn.mixture import GaussianMixture
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 logger = logging.getLogger(__name__)
@@ -139,7 +139,7 @@ def read_cog_trajectory(in_pdb, in_xtc, mapping, start=0, stop=-2, step=1, selec
     return cg_trajectory
 
 
-def read_cg_trajectory(in_pdb, in_xtc, start=0, stop=5000, step=1,selection="all"):
+def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 5000, step: int = 1, selection: str = "all"):
     """Read CG trajectory and return positions in nm.
 
     Parameters
@@ -731,13 +731,13 @@ def _eval_type9_potential(terms, phi_deg: np.ndarray) -> np.ndarray:
     term layout: [i, j, k, l, funct=9, phi0_deg, k, mult, ...]
     """
     phi_rad = np.deg2rad(phi_deg)
-    U = np.zeros_like(phi_deg, dtype=float)
+    u_pot = np.zeros_like(phi_deg, dtype=float)
     for term in terms:
         phi0_rad = np.deg2rad(float(term[5]))
         k_term   = float(term[6])
         mult     = int(term[7])
-        U += k_term * (1.0 + np.cos(mult * phi_rad - phi0_rad))
-    return U
+        u_pot += k_term * (1.0 + np.cos(mult * phi_rad - phi0_rad))
+    return u_pot
 
 
 def _eval_type11_potential(term, phi_deg: np.ndarray) -> np.ndarray:
@@ -763,11 +763,11 @@ def _eval_type11_potential(term, phi_deg: np.ndarray) -> np.ndarray:
 def _fit_type9_to_target(
     pmf: np.ndarray,
     shift: float,
-    harmonics: list,
+    harmonics: list[int],
     weights: Optional[np.ndarray] = None,
     phi_grid: Optional[np.ndarray] = None,
     nbins: int = 360,
-) -> list:
+) -> list[Any]:
     """Fit GROMACS type-9 Fourier terms to a target potential on a phi grid.
 
     U(phi) = const + sum_n [ a_n*cos(n*phi) + b_n*sin(n*phi) ]
@@ -1023,3 +1023,113 @@ def fit_type11_dihedral(
     w = np.pow(density, 0.20)
     result = _fit_type11_to_target(pmf, weights=w, phi_grid=phi_centers)
     return result, density
+
+
+def lincs_spectral_radius(constraints, coords, masses=None) -> float:
+    """Compute the spectral radius rho(A) of the GROMACS LINCS coupling matrix.
+
+    LINCS inverts ``(I - A)^(-1)`` via a power series, which diverges whenever
+    ``rho(A) >= 1.0`` (commonly triggered by 5-bead bowtie constraint networks
+    where two constrained triangles share a central vertex with collinear
+    outer edges).
+
+    Parameters
+    ----------
+    constraints : sequence
+        Iterable of constraint records ``(i, j, ...)`` with 0-based bead indices.
+    coords : array-like, shape (N, 3)
+        Bead coordinates (in nm or Angstrom; only unit bond vectors are used).
+    masses : sequence or mapping, optional
+        Per-bead masses (amu) indexed by 0-based bead index; defaults to 36.0.
+
+    Returns
+    -------
+    float
+        Maximum eigenvalue magnitude ``max(|lambda(A)|)`` (0.0 for <= 1 constraint).
+    """
+    n_constr = len(constraints)
+    if n_constr <= 1:
+        return 0.0
+
+    xyz = np.asarray(coords, dtype=float)
+    if xyz.ndim != 2 or xyz.shape[1] != 3:
+        raise ValueError(f"Expected coords shape (N, 3), got {xyz.shape}")
+    n_beads = xyz.shape[0]
+
+    inv_mass = np.empty(3 * n_beads, dtype=float)
+    for idx in range(n_beads):
+        if masses is None:
+            m = 36.0
+        elif isinstance(masses, dict):
+            m = float(masses.get(idx, 36.0))
+        else:
+            m = float(masses[idx]) if idx < len(masses) else 36.0
+        inv_mass[3 * idx : 3 * idx + 3] = 1.0 / max(m, 1e-6)
+
+    b_mat = np.zeros((n_constr, 3 * n_beads), dtype=float)
+    for row_idx, constr in enumerate(constraints):
+        i, j = int(constr[0]), int(constr[1])
+        if i >= n_beads or j >= n_beads or i < 0 or j < 0:
+            raise IndexError(f"Constraint bead index ({i}, {j}) out of range for {n_beads} beads")
+        vec = xyz[i] - xyz[j]
+        norm = float(np.linalg.norm(vec))
+        if norm < 1e-12:
+            continue
+        u = vec / norm
+        b_mat[row_idx, 3 * i : 3 * i + 3] = u
+        b_mat[row_idx, 3 * j : 3 * j + 3] = -u
+
+    g_mat = (b_mat * inv_mass[None, :]) @ b_mat.T
+    diag = np.diag(g_mat)
+    scale = 1.0 / np.sqrt(np.maximum(diag, 1e-12))
+    a_mat = np.eye(n_constr, dtype=float) - (scale[:, None] * g_mat * scale[None, :])
+    eigs = np.linalg.eigvalsh(a_mat)
+    return float(np.max(np.abs(eigs)))
+
+
+def reb_min_k(
+    theta0_deg: float,
+    barrier_kj: float = 20.0,
+    k_floor: float = 25.0,
+    wall_deg: float = 170.0,
+) -> float:
+    """Minimum safe force constant (kJ/mol) for GROMACS funct=10 restricted bending.
+
+    Ensures the restricted-bending potential
+    ``V(theta) = 0.5 * k * (cos(theta) - cos(theta0))^2 / sin^2(theta)``
+    has at least ``barrier_kj`` at both ``wall_deg`` and ``180 - wall_deg``
+    (and is at least ``k_floor``), preventing thermal excursions into the
+    ``1 / sin^3(theta)`` force singularity at 10 fs timesteps.
+    """
+    theta0 = float(theta0_deg)
+    wall = float(wall_deg)
+    if theta0 >= wall or theta0 <= 180.0 - wall:
+        return float("inf")
+
+    c0 = float(np.cos(np.deg2rad(theta0)))
+    k_req = float(k_floor)
+    for w in (wall, 180.0 - wall):
+        cw = float(np.cos(np.deg2rad(w)))
+        sw = float(np.sin(np.deg2rad(w)))
+        basis = 0.5 * (cw - c0) ** 2 / (sw * sw)
+        if basis < 1e-12:
+            return float("inf")
+        k_req = max(k_req, float(barrier_kj) / basis)
+    return k_req
+
+
+def harmonic_angle_reaches_linearity(
+    theta0_deg: float,
+    k_kjmol: float,
+    temperature: float = 300.0,
+    cutoff_deg: float = 155.0,
+    n_sigma: float = 3.0,
+) -> bool:
+    """Return True if a harmonic angle can thermally reach near-linear angles."""
+    kB = 0.008314462618  # kJ/mol/K
+    kT = kB * float(temperature)
+    sigma_rad = float(np.sqrt(kT / max(float(k_kjmol), 1e-9)))
+    sigma_deg = float(np.rad2deg(sigma_rad))
+    hi = float(theta0_deg) + float(n_sigma) * sigma_deg
+    lo = float(theta0_deg) - float(n_sigma) * sigma_deg
+    return hi >= float(cutoff_deg) or lo <= 180.0 - float(cutoff_deg)

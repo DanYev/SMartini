@@ -4,6 +4,7 @@ import re
 import numpy as np
 from rdkit import Chem
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -21,50 +22,51 @@ class Topology:
     mol_smi: str = ""
     
     # Atoms data: list of dicts with keys: id, type, resnr, residue, atom, cgnr, charge, mass, smiles, atomnames, logp_origin
-    atoms: list = field(default_factory=list)
-    names: list = field(default_factory=list)
-    types: list = field(default_factory=list)
-    charges: list = field(default_factory=list)
-    bead_atomnames: list = field(default_factory=list)
-    bead_smiles: list = field(default_factory=list)
-    logp_origins: list = field(default_factory=list)
-    mapping: list = field(default_factory=list)
-    aa_mapping: list = field(default_factory=list)
+    atoms: list[dict[str, Any]] = field(default_factory=list)
+    names: list[Any] = field(default_factory=list)
+    types: list[Any] = field(default_factory=list)
+    charges: list[Any] = field(default_factory=list)
+    bead_atomnames: list[Any] = field(default_factory=list)
+    bead_smiles: list[Any] = field(default_factory=list)
+    logp_origins: list[Any] = field(default_factory=list)
+    mapping: list[Any] = field(default_factory=list)
+    aa_mapping: list[Any] = field(default_factory=list)
     # Atom-index strings per bead, consumed by the (optional) Bartender output.
-    atoms_in_smi_dict: dict = field(default_factory=dict)
+    atoms_in_smi_dict: dict[Any, Any] = field(default_factory=dict)
     
     # Bonds data: list of [i, j, funct, dist, k]
-    bonds: list = field(default_factory=list)
+    bonds: list[Any] = field(default_factory=list)
     
     # Constraints data: list of [i, j, funct, dist]
-    constraints: list = field(default_factory=list)
+    constraints: list[Any] = field(default_factory=list)
     
     # Angles data: list of [i, j, k, funct, angle, force_const]
-    angles: list = field(default_factory=list)
+    angles: list[Any] = field(default_factory=list)
     
     # Dihedrals data: list of [i, j, k, l, funct, angle, force_const, multiplicity]
-    dihedrals: list = field(default_factory=list)
+    dihedrals: list[Any] = field(default_factory=list)
     
     #Virtual sites. Stored as a dict of Gromacs virtual-site section -> list of entries.
-    virtual_sites: dict[str, list] = field(default_factory=dict)
+    virtual_sites: dict[str, list[Any]] = field(default_factory=dict)
 
     # Exclusions data: list of [i, j] pairs
-    exclusions: list = field(default_factory=list)
+    exclusions: list[Any] = field(default_factory=list)
     
     # Parsing bookkeeping: de-duplicate exclusions while reading an ITP
-    _exclusions_seen: set = field(default_factory=set, repr=False)
+    _exclusions_seen: set[Any] = field(default_factory=set, repr=False)
     
     # Rigid dihedrals (for virtual sites)
-    rigid_dihedrals: list = field(default_factory=list)
+    rigid_dihedrals: list[Any] = field(default_factory=list)
     
     # Metadata
     nrexcl: int = 2
+    nbeads: int = 0
     
     # Store context for formatting (needed by to_itp)
     num_ar: int = 0
-    ringatoms: list = field(default_factory=list)
-    cgbeads: list = field(default_factory=list)
-    ringbeads: list = field(default_factory=list)
+    ringatoms: list[Any] = field(default_factory=list)
+    cgbeads: list[Any] = field(default_factory=list)
+    ringbeads: list[Any] = field(default_factory=list)
     coords: np.ndarray = field(default_factory=lambda: np.array([]))
     
     # Build methods - update topology data
@@ -113,7 +115,43 @@ class Topology:
                 'logp_origin': logp_origin
             }
             self.atoms.append(atom_dict)
-    
+
+    def apply_bead_types(
+        self,
+        new_bead_types: list[str],
+        origin_prefix: str = "gnn",
+    ) -> list[tuple[int, str, str]]:
+        """Update real bead types and names in place after initial topology build.
+
+        Virtual sites appended after ``self.nbeads`` are left untouched.
+        Returns a list of ``(bead_idx, old_type, new_type)`` for changed beads.
+        """
+        if len(new_bead_types) != self.nbeads:
+            raise ValueError(
+                f"Expected {self.nbeads} bead types, got {len(new_bead_types)}"
+            )
+        changes: list[tuple[int, str, str]] = []
+        for idx in range(self.nbeads):
+            old_type = str(self.atoms[idx]["type"]).strip()
+            new_type = str(new_bead_types[idx]).strip()
+            if new_type.startswith(("T", "S")) and len(new_type) >= 2:
+                letter = new_type[1]
+            else:
+                letter = new_type[0]
+            new_name = "{:1s}{:02d}".format(letter, idx + 1)
+
+            self.atoms[idx]["type"] = new_type
+            self.atoms[idx]["atom"] = new_name
+            if idx < len(self.types):
+                self.types[idx] = new_type
+            if idx < len(self.names):
+                self.names[idx] = new_name
+
+            if new_type != old_type:
+                self.atoms[idx]["logp_origin"] = f"{origin_prefix}({old_type}->{new_type})"
+                changes.append((idx, old_type, new_type))
+        return changes
+
     def build_bonds(self, ha_neighbors):
         """Build bonds and constraints data."""
         logger.info("Building bonds and constraints...")
@@ -239,65 +277,34 @@ class Topology:
         coords = self.coords
         nbeads = self.nbeads
 
+        all_bonds: set[tuple[int, int]] = set()
+        ring_diag_bonds: set[tuple[int, int]] = set()
+        adj_sets: dict[int, set[int]] = {}
+        for b in bondlist:
+            u, v = b[0], b[1]
+            pair = (u, v) if u < v else (v, u)
+            all_bonds.add(pair)
+            if b[-1] == "ring_diagonal":
+                ring_diag_bonds.add(pair)
+                continue
+            adj_sets.setdefault(u, set()).add(v)
+            adj_sets.setdefault(v, set()).add(u)
+        adj = {node: sorted(neis) for node, neis in adj_sets.items()}
+        seen_angles: set[tuple[int, int, int]] = set()
+
         for i in range(nbeads):
-            for j in range(nbeads): 
-                for k in range(nbeads):     
-
-                    # Check if all indices are different
-                    if i == j or j == k or i == k:
+            for j in adj.get(i, ()):
+                for k in adj.get(j, ()):
+                    if k == i:
+                        continue
+                    if (k, j, i) in seen_angles:
+                        continue
+                    ik_pair = (i, k) if i < k else (k, i)
+                    # Skip if all three are bonded or if ik is a ring_diagonal constraint
+                    if ik_pair in all_bonds:
                         continue
 
-                    # Check if angle already exists
-                    stop_iteration = False
-                    for a in self.angles:
-                        it, jt, kt = a[0], a[1], a[2]
-                        if i == kt and j == jt and k == it:
-                            stop_iteration = True
-                            break
-                    if stop_iteration:
-                        continue
-
-                    # # Check if all of them are in one ring
-                    # for ring in self.ringbeads:
-                    #     if i in ring and j in ring and k in ring:
-                    #         stop_iteration = True
-                    #         break
-                    # if stop_iteration:
-                    #     continue
-
-                    # Check if all are bonded
-                    ij_bonded = False
-                    jk_bonded = False
-                    ik_bonded = False
-                    ij_ring_diagonal = False
-                    jk_ring_diagonal = False
-                    ik_ring_diagonal = False
-                    for b in bondlist:
-                        connectivity = b[:2]
-                        is_ring_diag = b[-1] == "ring_diagonal"
-                        if i in connectivity and j in connectivity:
-                            ij_bonded = True
-                            if is_ring_diag:
-                                ij_ring_diagonal = True
-                        if j in connectivity and k in connectivity:
-                            jk_bonded = True
-                            if is_ring_diag:
-                                jk_ring_diagonal = True
-                        if i in connectivity and k in connectivity:
-                            ik_bonded = True
-                            if is_ring_diag:
-                                ik_ring_diagonal = True
-
-                    # Skip angles involving ring_diagonal constraints
-                    if ij_ring_diagonal or jk_ring_diagonal or ik_ring_diagonal:
-                        continue
-                    # If all three are bonded, skip. If only ij and jk are bonded, keep.
-                    if ij_bonded and jk_bonded and ik_bonded:
-                        continue
-                    # Skip if they do not form a chain (i-j-k or k-j-i)
-                    if not (ij_bonded and jk_bonded):
-                        continue
-
+                    seen_angles.add((i, j, k))
                     # Measure angle between i, j, and k.
                     angle = (
                         180.0
@@ -313,11 +320,11 @@ class Topology:
                             )
                         )
                     )
-                    
+
                     funct = 1
                     force_const = 250.0
                     self.angles.append([i, j, k, funct, angle, force_const, ""])
-    
+
     def build_dihedrals(self):
         """Build dihedrals data structure and return num_ar."""
         logger.info("Building dihedrals...")
@@ -335,81 +342,50 @@ class Topology:
         bondlist = self.bonds + self.constraints
         nbeads = self.nbeads
 
+        all_bonds: set[tuple[int, int]] = set()
+        ring_diag_bonds: set[tuple[int, int]] = set()
+        adj_all_sets: dict[int, set[int]] = {}
+        adj_non_diag_sets: dict[int, set[int]] = {}
+        for b in bondlist:
+            u, v = b[0], b[1]
+            pair = (u, v) if u < v else (v, u)
+            all_bonds.add(pair)
+            adj_all_sets.setdefault(u, set()).add(v)
+            adj_all_sets.setdefault(v, set()).add(u)
+            if _is_ring_diagonal(b):
+                ring_diag_bonds.add(pair)
+            else:
+                adj_non_diag_sets.setdefault(u, set()).add(v)
+                adj_non_diag_sets.setdefault(v, set()).add(u)
+
+        adj_all = {node: sorted(neis) for node, neis in adj_all_sets.items()}
+        adj_non_diag = {node: sorted(neis) for node, neis in adj_non_diag_sets.items()}
+        ring_sets = [set(r) for r in self.ringbeads]
+        seen_dihedrals: set[tuple[int, int, int, int]] = set()
+
         # Dihedrals
         for i in range(nbeads):
-            for j in range(nbeads):
-                for k in range(nbeads):
-                    for l in range(nbeads):
-
-                        # Check if all indices are different
-                        if  i == j or i == k or i == l or j == k or j == l or k == l:
+            for j in adj_non_diag.get(i, ()):
+                for k in adj_all.get(j, ()):
+                    if k == i:
+                        continue
+                    jk_pair = (j, k) if j < k else (k, j)
+                    jk_is_diag = jk_pair in ring_diag_bonds
+                    for l in adj_non_diag.get(k, ()):
+                        if l == i or l == j:
                             continue
-
-                        # Check if dihedral already exists (in either direction)
-                        stop_iteration = False
-                        for dih in self.dihedrals:
-                            if dih[0] == l and dih[1] == k and dih[2] == j and dih[3] == i:
-                                stop_iteration = True
-                                break
-                        if stop_iteration:
+                        if (l, k, j, i) in seen_dihedrals:
                             continue
-
-                        # Check if all are bonded (for proper dihedral chains)
-                        ij_bonded = False
-                        jk_bonded = False
-                        kl_bonded = False
-                        ik_bonded = False
-                        jl_bonded = False
-                        il_bonded = False
-                        ij_ring_diagonal = False
-                        kl_ring_diagonal = False
-                        jk_ring_diagonal = False
-                        for b in bondlist:
-                            connectivity = b[:2]
-                            if i in connectivity and j in connectivity:
-                                ij_bonded = True
-                                if _is_ring_diagonal(b):
-                                    ij_ring_diagonal = True
-                            if j in connectivity and k in connectivity:
-                                jk_bonded = True
-                                if _is_ring_diagonal(b):
-                                    jk_ring_diagonal = True
-                            if k in connectivity and l in connectivity:
-                                kl_bonded = True
-                                if _is_ring_diagonal(b):
-                                    kl_ring_diagonal = True
-                            if i in connectivity and k in connectivity:
-                                ik_bonded = True
-                            if j in connectivity and l in connectivity:
-                                jl_bonded = True
-                            if i in connectivity and l in connectivity:
-                                il_bonded = True
-
-                        # Exclude dihedrals whose terminal bond is a ring diagonal.
-                        # (These constraints are added to stabilize rings and
-                        # should not define torsional terms.)
-                        if ij_ring_diagonal or kl_ring_diagonal:
+                        il_pair = (i, l) if i < l else (l, i)
+                        # Skip if any shortcut bonds exist (not a proper dihedral chain)
+                        if il_pair in all_bonds:
                             continue
-
                         # Ring diagonal should only be involved in one dihedral for its own ring
-                        if jk_ring_diagonal:
-                            stop_iteration = True
-                            for ring in self.ringbeads:
-                                if {i, j, k, l} == set(ring):
-                                    stop_iteration = False
-                                    break
-                        if stop_iteration:
-                            continue
-                        
-                        # # Skip if any shortcut bonds exist (not a proper dihedral chain)
-                        if (il_bonded):
+                        if jk_is_diag and not any({i, j, k, l} == rs for rs in ring_sets):
                             continue
 
-                        # Skip if they do not form a chain (i-j-k-l)
-                        if not (ij_bonded and jk_bonded and kl_bonded):
-                            continue
-
-                        # Measure dihedral angle between i, j, k, and l.    
+                        seen_dihedrals.add((i, j, k, l))
+                        # Measure dihedral angle between i, j, k, and l.
                         r1 = coords[j] - coords[i]
                         r2 = coords[k] - coords[j]
                         r3 = coords[l] - coords[k]
@@ -418,8 +394,8 @@ class Topology:
                         r2 /= np.linalg.norm(r2)
                         cosphi = np.dot(p1, p2)
                         sinphi = np.dot(r2, np.cross(p1, p2))
-                        angle = 180.0 / math.pi * np.arctan2(sinphi, cosphi)                       
-            
+                        angle = 180.0 / math.pi * np.arctan2(sinphi, cosphi)
+
                         forc_const = 10.0
                         angle = (180 + angle) % 360
                         multiplicity = 1  # Default multiplicity
@@ -434,7 +410,7 @@ class Topology:
         self.virtual_sites["virtual_sitesn"] = self.build_vs_n()
 
     @staticmethod
-    def _init_virtual_sites_dict() -> dict[str, list]:
+    def _init_virtual_sites_dict() -> dict[str, list[Any]]:
         return {
             "virtual_sites2": [],
             "virtual_sites3": [],
@@ -483,7 +459,7 @@ class Topology:
                     anchors.append(furthest_bead)                
             return sorted(anchors)
 
-        def _make_vs3_fad_entry(site: int, i: int, j: int, k: int) -> list:
+        def _make_vs3_fad_entry(site: int, i: int, j: int, k: int) -> list[Any]:
             """Create a `virtual_sites3` funct=3 (3fad) entry.
 
             Parameters are derived from the current `coords` so that the
@@ -566,13 +542,13 @@ class Topology:
 
         return vsites
 
-    def build_vs_2(self) -> list:
+    def build_vs_2(self) -> list[Any]:
         return []
 
-    def build_vs_4(self) -> list:
+    def build_vs_4(self) -> list[Any]:
         return []
 
-    def build_vs_n(self) -> list:
+    def build_vs_n(self) -> list[Any]:
         return []
 
     def build_exclusions(self):
@@ -1252,7 +1228,7 @@ def read_itp(itp_file):
                 site = int(parts[0]) - 1
                 funct = int(parts[1])
                 atoms = [int(p) - 1 for p in parts[2:]]
-                entry: list = [site, funct, *atoms]
+                entry: list[Any] = [site, funct, *atoms]
                 if comment:
                     entry.append(comment)
                 topo.virtual_sites['virtual_sitesn'].append(entry)

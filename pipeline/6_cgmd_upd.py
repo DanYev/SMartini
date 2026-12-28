@@ -3,13 +3,18 @@ import pickle
 import logging
 import shutil
 import sys
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 import numpy as np
 import matplotlib.pyplot as plt
 import smartini
 
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Any, Dict, Tuple, Optional
 from smartini.lpmath import (
     read_cg_trajectory,
     read_cog_trajectory,
@@ -20,6 +25,7 @@ from smartini.lpmath import (
     _fit_type11_to_target,
     circular_mean,
     wrap_to_180,
+    reb_min_k,
 )
 from smartini.plots import plot_internal_coordinates_overlay
 from smartini.config import CFG
@@ -27,7 +33,11 @@ from smartini.config import CFG
 logger = logging.getLogger(__name__)
 smartini.setup_logging(level=logging.INFO)
 
-InternalCoords = Dict[Tuple[int, ...], np.ndarray]
+InternalCoords = Dict[Tuple[Any, ...], np.ndarray]
+
+
+def _circular_distance_deg(a: float, b: float) -> float:
+    return abs(float(wrap_to_180(a - b)))
 
 
 def _stats(values: np.ndarray, value_type: str) -> Tuple[float, float]:
@@ -192,6 +202,9 @@ def update_bonds(topo, aa_internal: InternalCoords, cg_internal: InternalCoords)
         key = (i, j, "constraint")
         aa_vals = aa_internal.get(key)
         cg_vals = cg_internal.get(key)
+        if aa_vals is None or cg_vals is None:
+            new_constraints.append(constraint)
+            continue
 
         mu_aa, _ = _stats(aa_vals, "constraint")
         mu_cg, _ = _stats(cg_vals, "constraint")
@@ -243,9 +256,14 @@ def update_angles(topo, aa_internal: InternalCoords, cg_internal: InternalCoords
 
         delta = mu_aa - mu_cg
         alpha = CFG.alpha_max
+        angle_funct = int(updated[3])
         theta0_old = float(updated[4])
         theta0_new = float(theta0_old + alpha * delta)
-        theta0_new = float(np.clip(theta0_new, 0.0, 180.0))
+        if angle_funct == 10:
+            cutoff = float(CFG.ill_defined_angle_cutoff)
+            theta0_new = float(np.clip(theta0_new, 180.0 - cutoff + 1.0, cutoff - 1.0))
+        else:
+            theta0_new = float(np.clip(theta0_new, 0.0, 180.0))
         updated[4] = theta0_new
 
         k_new = _k_rescale(
@@ -253,8 +271,17 @@ def update_angles(topo, aa_internal: InternalCoords, cg_internal: InternalCoords
             sigma_target=sigma_aa,
             sigma_current=sigma_cg,
         )
-        k_new = min(float(k_new), CFG.angle_k_upper)
-        k_new = max(float(k_new), CFG.angle_k_lower)
+        k_lower = float(CFG.angle_k_lower)
+        if angle_funct == 10:
+            k_reb = reb_min_k(
+                theta0_new,
+                barrier_kj=float(CFG.reb_barrier_kj),
+                k_floor=float(CFG.reb_k_lower),
+                wall_deg=float(CFG.reb_wall_deg),
+            )
+            k_lower = max(k_lower, min(k_reb, float(CFG.angle_k_upper)))
+        k_new = min(float(k_new), float(CFG.angle_k_upper))
+        k_new = max(float(k_new), k_lower)
         updated[5] = k_new
 
         new_angles.append(updated)
@@ -315,7 +342,7 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
     kB = 0.008314462618  # kJ mol^-1 K^-1
     kT = kB * CFG.temperature
     nbins = int(CFG.nbins)
-    png_dir = Path(__file__).resolve().parent / "tmp" / "png"
+    png_dir = Path(__file__).resolve().parent.parent / "tmp" / "png"
     png_dir.mkdir(parents=True, exist_ok=True)
 
     def _save_pmf_plot(phi_grid, pmf, u_initial, u_updated, title: str, filename: str):
@@ -397,13 +424,10 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         delta_shift = float(np.abs(aa_mean - cg_mean))
         inv_rel_shift = np.sqrt(aa_std * cg_std) / (delta_shift + 1e-6)
         logger.debug(f"Dihedral ({i},{j},{k},{l}): AA-CG density overlap = {overlap:.4f}, inv rel shift = {inv_rel_shift:.4f}")
-        alpha = overlap
-        alpha = min(alpha, CFG.alpha_max)
-        alpha = max(alpha, CFG.alpha_min)
-        # if len(terms) > 1:
-        #     alpha = min(alpha, 0.05)  
-        if len(terms) > 1:
-            alpha = min(alpha, 0.01)  # Be more conservative when multiple terms already exist to avoid overfitting
+        # Use a fixed damped IBI step so misaligned single- and multi-term torsions converge
+        # within 3 cycles (instead of freezing multi-term dihedrals at alpha <= 0.01).
+        alpha = float(CFG.alpha_max) if len(terms) == 1 else min(float(CFG.alpha_max), 0.15)
+        alpha = max(alpha, float(CFG.alpha_min))
         pmf_aa = -alpha * kT * np.log(aa_density)
         pmf_cg = -alpha * kT * np.log(cg_density)
         pmf_pot = -kT * np.log(pot_density)
@@ -425,6 +449,7 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         component_specs = (
             (pmf, shift_aa, weights_aa),
         )
+        component_terms: list[list[Any]] = []
         for pmf_component, shift_component, weights_component in component_specs:
             component_fit = _fit_type9_to_target(
                 pmf_component,
@@ -459,8 +484,12 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
         def _mean_aa_adjacent_angle(i0: int, j0: int, k0: int) -> float:
             vals = aa_internal.get((i0, j0, k0, "angle"))
             if vals is None:
+                vals = aa_internal.get((k0, j0, i0, "angle"))
+            if vals is None:
                 vals = aa_internal.get((i0, j0, k0, "adj_angle"))
-            return float(np.min(np.asarray(vals, dtype=float)))
+            if vals is None or len(vals) == 0:
+                return 90.0
+            return float(np.mean(np.asarray(vals, dtype=float)))
 
         aa_vals = np.asarray(aa_vals, dtype=float)
         cg_vals = np.asarray(cg_vals, dtype=float)
@@ -505,7 +534,7 @@ def update_dihedrals(topo, aa_internal: InternalCoords, cg_internal: InternalCoo
             theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
             sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
             sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
-            scale_cbt = float((sin_ijk ** 3) * (sin_jkl ** 3))
+            scale_cbt = max(float((sin_ijk ** 3) * (sin_jkl ** 3)), 0.1)
             k_phi_new = float(k_phi_new / scale_cbt)
             k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
 

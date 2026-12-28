@@ -20,7 +20,7 @@ import os
 import yaml
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 @dataclass()
 class SMConfig:
@@ -80,20 +80,29 @@ class SMConfig:
     temperature: float = 300.0
     bond_k_lower: float = 2000.0
     bond_k_upper: float = 50000.0
+    lincs_max_rho: float = 0.85  # Max LINCS coupling-matrix spectral radius; demote constraints to bonds above this
     angle_k_lower: float = 3.0
     angle_k_upper: float = 2000.0
+    reb_k_lower: float = 25.0  # Minimum safe force constant (kJ/mol) for funct=10 restricted-bending angles
+    reb_barrier_kj: float = 20.0  # Minimum ReB barrier (kJ/mol) at reb_wall_deg to prevent 1/sin^3 blow-up
+    reb_wall_deg: float = 170.0  # Angular wall (deg) for ReB stability check
     dihedral_k_lower: float = 0.0
     dihedral_k_upper: float = 1000.0
     ill_defined_angle_cutoff: float = 160.0
     type9_max_n: int = 6
     use_type11_for_linear: bool = True  # Whether to use type 11 dihedrals for linear angles
-    scale_by_sin3_for_type11: bool = False  # Whether to scale type 11 dihedrals by sin^3(theta)
+    scale_by_sin3_for_type11: bool = False  # Keep False: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
     nbins: int = 120
     min_prob: float = 1e-12
-    fc_scale: float = 0.4  # Scaling factor for initial force constants to roughly account for coupling of the potentials
+    fc_scale: float = 0.6  # Scaling factor for initial force constants to roughly account for coupling of the potentials
     # Optional logP lookup table (absolute path) used for bead-type assignment.
     # When None, the bundled smartini/logP_smi_extended.dat is used.
     logp_file: Optional[str] = None
+    allow_web: bool = False
+    # Optional trained GNN bead-type optimizer applied after initial assignment.
+    # Accepts None/"none" (disabled), a model name in smartini/gnn_models/, or a checkpoint path.
+    bead_gnn_model: Optional[str] = "delta_s4"
+    bead_gnn_max_step: Optional[int] = None
     # Refinement guardrails
     alpha_max: float = 0.20
     alpha_min: float = 0.02
@@ -129,7 +138,7 @@ def _resolve_config_path(base_cfg: SMConfig) -> Path:
     return default_yaml
 
 
-def _load_overrides(path: Path) -> dict:
+def _load_overrides(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     with open(path, "r", encoding="utf-8") as stream:
@@ -139,7 +148,7 @@ def _load_overrides(path: Path) -> dict:
     return data
 
 
-def _apply_overrides(cfg: SMConfig, overrides: dict) -> SMConfig:
+def _apply_overrides(cfg: SMConfig, overrides: dict[str, Any]) -> SMConfig:
     path_fields = {"systems_dir", "", "wdir", "mol_dir", "aa_dir", "cg_dir"}
     for key, value in overrides.items():
         if not hasattr(cfg, key):
@@ -178,6 +187,14 @@ def load_config() -> SMConfig:
     #    molecule YAML was missing) and SM_MOLNAME was provided.
     if env_molname:
         cfg.molname = env_molname
+
+    # 5. Optional environment overrides for selecting a trained GNN bead optimizer.
+    if "SM_BEAD_GNN_MODEL" in os.environ:
+        raw_gnn = os.environ["SM_BEAD_GNN_MODEL"].strip()
+        cfg.bead_gnn_model = None if raw_gnn.lower() in ("", "none", "off", "false", "null") else raw_gnn
+    if "SM_BEAD_GNN_MAX_STEP" in os.environ:
+        raw_step = os.environ["SM_BEAD_GNN_MAX_STEP"].strip()
+        cfg.bead_gnn_max_step = int(raw_step) if raw_step else None
 
     cfg = _refresh_paths(cfg)
     return cfg

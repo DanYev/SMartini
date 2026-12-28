@@ -582,12 +582,17 @@ def generate_mappings(molecule, min_beads=None, max_beads=None, dtype=np.int32):
         other_frag, other_index, overlaps = find_overlaps(merged_frag, fragments)
         logger.info(f"Overlap of {overlaps} between fragments {merged_frag} and {other_frag}")
         mappings_to_add = all_mappings.pop(other_index)
+        if len(mappings_to_add) > CFG.max_mappings_to_keep:
+            mappings_to_add = sort_mappings(mappings_to_add, molecule, fused_rings)[:CFG.max_mappings_to_keep]
         merged_frag += other_frag
         new_mappings = []
+        max_merged = CFG.max_mappings_to_keep * 20
         for m1 in merged_mappings[:CFG.max_mappings_to_keep]: # only keep top mappings at each step to avoid combinatorial explosion
             for m2 in mappings_to_add:
                 merged_mappings = merge_fragments(m1, m2, overlaps)
                 new_mappings.extend(merged_mappings)
+            if len(new_mappings) >= max_merged:
+                break
         merged_mappings = new_mappings
         merged_mappings = filter_mappings(merged_mappings, molecule, CFG.max_bead_size + 1, CFG.max_ring_bead_size)
         merged_mappings = sort_mappings(merged_mappings, molecule, fused_rings)
@@ -620,7 +625,7 @@ def sort_mappings(mappings, molecule, fused_rings):
     def num_terminal_nonring_beads(mapping):
         count = 0
         for bead in mapping:
-            is_in_ring = any(atom in flat_set(fused_rings) for atom in bead)
+            is_in_ring = any(atom in fused_rings_set for atom in bead)
             is_terminal = any(atom_is_terminal[a] for a in bead)
             if not is_in_ring and is_terminal:
                 count += 1
@@ -635,30 +640,18 @@ def sort_mappings(mappings, molecule, fused_rings):
                     count += 1
         return count
 
-    def num_whole_extended_ring_beads(mapping):
-        count = 0
-        for ring in fused_extended_rings:
-            for bead in mapping:
-                all_in_ring = all(atom in ring for atom in bead)
-                if all_in_ring:
-                    count += 1
-        return count
-
     def sort_key(mapping):
         num_beads = len(mapping)
         num_terminal_nonring = num_terminal_nonring_beads(mapping)
         num_tiny_ring = num_tiny_ring_beads(mapping)
-        num_whole_ring = num_whole_extended_ring_beads(mapping)
         return (num_beads, num_terminal_nonring, num_tiny_ring, )
 
     molecule = Chem.RemoveHs(molecule)
     atoms = molecule.GetAtoms()
-    atids = [a.GetIdx() for a in atoms]
-    rings = molecule.GetRingInfo().AtomRings()
-    rings = [ring for ring in rings if len(ring) > 5] 
     atom_is_terminal = [a.GetDegree() == 1 for a in atoms]
     ha_terminal_neis = [[na.GetIdx() for na in a.GetNeighbors() if na.GetDegree() == 1] for a in atoms]
-    fused_extended_rings = [list(flat_set([ha_terminal_neis[a] + [a] for a in ring])) for ring in fused_rings] # include the terminal neighbors
+    fused_rings_set = flat_set(fused_rings)
+    fused_extended_rings = [flat_set([ha_terminal_neis[a] + [a] for a in ring]) for ring in fused_rings] # include the terminal neighbors
     mappings = sorted(mappings, key=lambda m: sort_key(m), reverse=True) # maximize number of beads, etc     
     return mappings
 
@@ -717,7 +710,7 @@ def filter_mappings(
     atoms, bonds = _get_ha_graph(molecule)
     atids = [a.GetIdx() for a in atoms]
     rings = molecule.GetRingInfo().AtomRings()
-    rings = [ring for ring in rings if len(ring) > 5] 
+    rings = [set(ring) for ring in rings if len(ring) > 5] 
     atom_is_aromatic = [a.GetIsAromatic() for a in atoms]
     atom_is_in_ring = [a.IsInRing() for a in atoms]
 

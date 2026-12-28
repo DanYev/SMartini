@@ -3,6 +3,11 @@ import logging
 import pickle
 import os
 import sys
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 import smartini
 import numpy as np
@@ -14,11 +19,13 @@ from smartini.lpmath import (
     calculate_internal_coordinates,
     boltzmann_inversion_bond,
     fit_type1_angle,
-    fit_type1_angle,
     fit_type2_angle,
     fit_type10_angle,
     fit_type9_dihedral,
     fit_type11_dihedral,
+    lincs_spectral_radius,
+    reb_min_k,
+    harmonic_angle_reaches_linearity,
 )
 from smartini.plots import plot_internal_coordinates
 
@@ -134,6 +141,39 @@ def _connects_two_different_rings(i: int, j: int, bead_to_rings) -> bool:
     if not rings_i or not rings_j:
         return False
     return rings_i.isdisjoint(rings_j)
+
+
+def _read_pdb_coords_nm(pdb_path: Path) -> np.ndarray | None:
+    """Read ATOM/HETATM coordinates (nm) from a CG PDB file, or return None."""
+    if not pdb_path.exists():
+        return None
+    coords: list[list[float]] = []
+    with open(pdb_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith(("ATOM  ", "HETATM")) and len(line) >= 54:
+                try:
+                    coords.append([
+                        float(line[30:38]) * 0.1,
+                        float(line[38:46]) * 0.1,
+                        float(line[46:54]) * 0.1,
+                    ])
+                except ValueError:
+                    continue
+    if not coords:
+        return None
+    return np.asarray(coords, dtype=float)
+
+
+def _build_angle_params_lookup(topo):
+    """Return map (i,j,k) -> (funct, theta0_deg, k_fc) symmetric in i/k."""
+    lookup: dict[tuple[int, int, int], tuple[int, float, float]] = {}
+    for a in topo.angles:
+        if len(a) >= 6:
+            i, j, k = int(a[0]), int(a[1]), int(a[2])
+            val = (int(a[3]), float(a[4]), float(a[5]))
+            lookup[(i, j, k)] = val
+            lookup[(k, j, i)] = val
+    return lookup
 
 
 def flat_set(lst):
@@ -253,8 +293,26 @@ def boltzmann_invert_angles(topo, internal_coords):
                 temperature=CFG.temperature,
                 fc_scale=CFG.fc_scale,
             )
-            # Use harmonic angle fitting for terms that will be represented as funct=1.
-            if float(theta0_calc) > float(CFG.ill_defined_angle_cutoff) or float(k_calc) < float(CFG.angle_k_lower):
+            # Fall back to harmonic funct=1 when the angle is near-linear, its
+            # AA tail enters the linear zone, or k_calc is too weak to provide
+            # a safe restricted-bending barrier (prevents 1/sin^3 blow-up).
+            k_reb_min = reb_min_k(
+                float(theta0_calc),
+                barrier_kj=float(CFG.reb_barrier_kj),
+                k_floor=float(CFG.reb_k_lower),
+                wall_deg=float(CFG.reb_wall_deg),
+            )
+            cutoff = float(CFG.ill_defined_angle_cutoff)
+            p95 = float(np.percentile(samples, 95)) if len(samples) > 0 else float(theta0_calc)
+            p05 = float(np.percentile(samples, 5)) if len(samples) > 0 else float(theta0_calc)
+            reb_unsafe = (
+                float(theta0_calc) > cutoff
+                or float(theta0_calc) < 180.0 - cutoff
+                or p95 >= cutoff
+                or p05 <= 180.0 - cutoff
+                or float(k_calc) < k_reb_min
+            )
+            if reb_unsafe:
                 (theta0_calc, k_calc), density = fit_type1_angle(
                     samples,
                     temperature=CFG.temperature,
@@ -335,6 +393,7 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
     fit_cache = {"dihedrals": {}}
 
     angle_lookup = _build_angle_lookup(updated_topo)
+    angle_params_lookup = _build_angle_params_lookup(updated_topo)
     length_lookup = _build_length_lookup(updated_topo)
 
     # Collect angles already marked as linear-fragment style (funct=2),
@@ -383,11 +442,11 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
             (kphi, a), density = fit_type11_dihedral(
                 data,
                 temperature=CFG.temperature,
-                bins=CFG.nbins,
+                nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
-            theta_1 = np.radians(a1)
-            theta_2 = np.radians(a2)
+            theta_1 = np.radians(90.0 if a1 is None else a1)
+            theta_2 = np.radians(90.0 if a2 is None else a2)
             # scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 5e-2)
             kphi *= 0.1
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
@@ -466,6 +525,7 @@ def boltzmann_invert_dihedrals(topo,
     fit_cache = {"dihedrals": {}}
 
     angle_lookup = _build_angle_lookup(updated_topo)
+    angle_params_lookup = _build_angle_params_lookup(updated_topo)
     length_lookup = _build_length_lookup(updated_topo)
 
     # Collect angles already marked as linear-fragment style (funct=2),
@@ -494,17 +554,43 @@ def boltzmann_invert_dihedrals(topo,
             comment = existing_terms[0][8]
 
         # If the dihedral is ill-defined due to near-linear adjacent angles,
-        # only fit CBT (funct=11).
+        # fit CBT (funct=11). Only trigger CBT when a flanking angle actually
+        # approaches CFG.ill_defined_angle_cutoff (e.g. >= 160 deg) rather than
+        # on every bent flexible funct=1 angle, so asymmetric torsions keep funct=9.
         a1 = get_eq_angle(i, j, k)
         a2 = get_eq_angle(j, k, l)
+
+        def _is_near_linear(x: int, y: int, z: int, eq_ang: float | None) -> bool:
+            if eq_ang is None:
+                return True
+            cutoff = float(CFG.ill_defined_angle_cutoff)
+            if eq_ang >= cutoff or eq_ang <= 180.0 - cutoff:
+                return True
+            vals = internal_coords.get((x, y, z, "angle"))
+            if vals is None:
+                vals = internal_coords.get((z, y, x, "angle"))
+            if vals is not None and len(vals) > 0:
+                if float(np.percentile(vals, 95)) >= cutoff or float(np.percentile(vals, 5)) <= 180.0 - cutoff:
+                    return True
+            # If the flanking angle is unprotected (harmonic funct=1/2 rather
+            # than restricted-bending funct=10) and soft enough to thermally
+            # approach 0/180 deg, a funct=9 dihedral will hit a 1/sin(theta)
+            # singularity — use CBT (funct=11) instead.
+            ang_params = angle_params_lookup.get((x, y, z))
+            if ang_params is not None:
+                ang_funct, ang_theta0, ang_k = ang_params
+                if ang_funct in (1, 2) and harmonic_angle_reaches_linearity(
+                    ang_theta0,
+                    ang_k,
+                    temperature=float(CFG.temperature),
+                    cutoff_deg=cutoff - 5.0,
+                ):
+                    return True
+            return False
+
         ill_defined = (a1 is None or a2 is None)
-        # If either flanking angle is a linear-fragment angle (type 2),
-        # the dihedral is ill-defined and must use type 11 (CBT).
-        has_linear_angle = (
-            (i, j, k) in linear_angle_set
-            or (j, k, l) in linear_angle_set
-        )
-        ill_defined = ill_defined or (has_linear_angle and CFG.use_type11_for_linear)
+        if CFG.use_type11_for_linear:
+            ill_defined = ill_defined or _is_near_linear(i, j, k, a1) or _is_near_linear(j, k, l, a2)
 
         if ill_defined:
             (kphi, a), density = fit_type11_dihedral(
@@ -513,8 +599,8 @@ def boltzmann_invert_dihedrals(topo,
                 nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
-            theta_1 = np.radians(a1)
-            theta_2 = np.radians(a2)
+            theta_1 = np.radians(90.0 if a1 is None else a1)
+            theta_2 = np.radians(90.0 if a2 is None else a2)
             scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
             kphi /= scale
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
@@ -543,7 +629,9 @@ def boltzmann_invert_dihedrals(topo,
 
 def update_bonds(
     topo,
-    k_cutoff=20000,
+    k_cutoff: float = 20000.0,
+    coords_nm: np.ndarray | None = None,
+    max_lincs_rho: float | None = None,
 ):
     """Post-process bond terms by moving very stiff bonds to constraints.
 
@@ -554,6 +642,13 @@ def update_bonds(
     k_cutoff : float, optional
         Harmonic bond force-constant threshold above which a bond is converted
         to a constraint.
+    coords_nm : numpy.ndarray, optional
+        Bead coordinates ``(N, 3)`` used to evaluate the LINCS coupling-matrix
+        spectral radius ``rho(A)``. Falls back to ``topo.coords`` when present.
+    max_lincs_rho : float, optional
+        Maximum allowed LINCS spectral radius ``rho(A)`` (defaults to
+        ``CFG.lincs_max_rho``). Constraints are iteratively demoted back to
+        stiff harmonic bonds until ``rho(A) <= max_lincs_rho``.
 
     Returns
     -------
@@ -562,15 +657,19 @@ def update_bonds(
 
     Notes
     -----
-    Bonds identified as links between two different rings are never converted
-    to constraints.
+    - Bonds identified as links between two different rings are never converted
+      to constraints.
+    - Constraint networks whose LINCS coupling matrix has ``rho(A) > max_lincs_rho``
+      (e.g. 5-bead bowtie rings sharing a degree-4 vertex) have constraints
+      demoted to harmonic bonds so GROMACS LINCS converges cleanly.
     """
     updated_topo = copy.deepcopy(topo)
     bead_to_rings = _build_bead_to_rings(updated_topo)
-    
+
     # Move stiff bonds to constraints
     new_bonds = []
     new_constraints = []
+    constraint_orig_k: list[float] = []
 
     for bond in updated_topo.bonds:
         # Extract fields: [i, j, funct, dist, k, comment?]
@@ -583,11 +682,85 @@ def update_bonds(
             bond[5] = "ring-ring link"  # update comment
             new_bonds.append(bond)
             continue
-        
+
         if float(k) > k_cutoff:
             new_constraints.append([i, j, funct, dist, comment])
+            constraint_orig_k.append(float(k))
         else:
             new_bonds.append(bond)
+
+    rho_limit = float(CFG.lincs_max_rho) if max_lincs_rho is None else float(max_lincs_rho)
+    coords = coords_nm
+    if coords is None and getattr(updated_topo, "coords", None) is not None and len(updated_topo.coords) > 0:
+        coords = np.asarray(updated_topo.coords, dtype=float) * 0.1
+
+    if len(new_constraints) > 1 and rho_limit > 0.0:
+        masses = [float(a.get("mass", 36.0)) for a in getattr(updated_topo, "atoms", [])]
+        max_idx = max(max(int(c[0]), int(c[1])) for c in new_constraints)
+        if coords is not None and len(coords) > max_idx:
+            rho = lincs_spectral_radius(new_constraints, coords, masses=masses or None)
+            while len(new_constraints) > 1 and rho > rho_limit:
+                best_idx = min(
+                    range(len(new_constraints)),
+                    key=lambda idx: (
+                        round(
+                            lincs_spectral_radius(
+                                new_constraints[:idx] + new_constraints[idx + 1 :],
+                                coords,
+                                masses=masses or None,
+                            ),
+                            4,
+                        ),
+                        constraint_orig_k[idx],
+                    ),
+                )
+                demoted = new_constraints.pop(best_idx)
+                orig_k = constraint_orig_k.pop(best_idx)
+                demoted_k = min(float(orig_k), float(k_cutoff))
+                new_bonds.append(
+                    [int(demoted[0]), int(demoted[1]), int(demoted[2]), float(demoted[3]), demoted_k, "lincs_guard"]
+                )
+                rho_next = lincs_spectral_radius(new_constraints, coords, masses=masses or None)
+                logger.info(
+                    "LINCS guard: rho(A)=%.3f > %.2f; demoted constraint (%d, %d) to harmonic bond (k=%.1f) -> rho(A)=%.3f",
+                    rho,
+                    rho_limit,
+                    int(demoted[0]) + 1,
+                    int(demoted[1]) + 1,
+                    demoted_k,
+                    rho_next,
+                )
+                rho = rho_next
+        else:
+            # Topology-only fallback when coordinates are unavailable: prevent
+            # degree >= 4 shared-triangle bowtie vertices in the constraint graph.
+            while len(new_constraints) > 1:
+                deg: dict[int, int] = {}
+                for c in new_constraints:
+                    deg[int(c[0])] = deg.get(int(c[0]), 0) + 1
+                    deg[int(c[1])] = deg.get(int(c[1]), 0) + 1
+                max_deg = max(deg.values())
+                if max_deg < 4:
+                    break
+                candidates = [
+                    idx
+                    for idx, c in enumerate(new_constraints)
+                    if deg[int(c[0])] == max_deg or deg[int(c[1])] == max_deg
+                ]
+                best_idx = min(candidates, key=lambda idx: constraint_orig_k[idx])
+                demoted = new_constraints.pop(best_idx)
+                orig_k = constraint_orig_k.pop(best_idx)
+                demoted_k = min(float(orig_k), float(k_cutoff))
+                new_bonds.append(
+                    [int(demoted[0]), int(demoted[1]), int(demoted[2]), float(demoted[3]), demoted_k, "lincs_guard"]
+                )
+                logger.info(
+                    "LINCS guard (no coords): vertex degree=%d >= 4; demoted constraint (%d, %d) to harmonic bond (k=%.1f)",
+                    max_deg,
+                    int(demoted[0]) + 1,
+                    int(demoted[1]) + 1,
+                    demoted_k,
+                )
 
     updated_topo.bonds = new_bonds
     updated_topo.constraints = new_constraints
@@ -730,7 +903,8 @@ if __name__ == "__main__":
     logger.info("Fitting bonds and constraints...")
     topo, bond_cache = boltzmann_invert_bonds(topo, internal_coords)
     master_fit_cache["bonds"].update(bond_cache["bonds"])
-    topo = update_bonds(topo, k_cutoff=CFG.bond_k_upper)
+    bead_coords_nm = _read_pdb_coords_nm(mol_dir / f"{molname}.pdb")
+    topo = update_bonds(topo, k_cutoff=CFG.bond_k_upper, coords_nm=bead_coords_nm)
     
     # ANGLES
     logger.info("Fitting angles...")
