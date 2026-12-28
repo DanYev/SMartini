@@ -100,5 +100,6 @@ step*.pdb
 
 # ---- Independent local repos (pushed separately, untracked in main repo) ----
 metrics/
+misc/
 paper/
 training/
