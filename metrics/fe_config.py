@@ -39,7 +39,7 @@ GAS_CONSTANT_KJ = 8.314462618e-3
 
 @dataclass
 class FEConfig:
-    set_csv: Path = Path("datasets/test_set/test_set.csv")
+    set_csv: Path = Path("metrics/test_set/test_set.csv")
     work_dir: Path = Path("metrics/work")
     solvents_dir: Path = Path("metrics/solvents")
     temperature: float = 300.0
@@ -163,16 +163,28 @@ def discover_work_dirs() -> list[Path]:
     return found
 
 
+def resolve_manifest_csv(work_dir: Path) -> Path | None:
+    """Resolve ``<name>.csv`` for ``work_dir``, preferring ``<work_dir>/<name>.csv`` over ``datasets/<name>/<name>.csv``."""
+    name = work_dir.name
+    in_work = (work_dir / f"{name}.csv").resolve()
+    if in_work.is_file():
+        return in_work
+    in_datasets = (REPO_ROOT / "datasets" / name / f"{name}.csv").resolve()
+    if in_datasets.is_file():
+        return in_datasets
+    return None
+
+
 def _available_datasets() -> list[str]:
-    """List dataset names with a ``datasets/<name>/<name>.csv`` manifest."""
-    ds_dir = REPO_ROOT / "datasets"
-    if not ds_dir.is_dir():
-        return []
-    return sorted(
-        p.name
-        for p in ds_dir.iterdir()
-        if p.is_dir() and (p / f"{p.name}.csv").is_file()
-    )
+    """List dataset names with a ``metrics/<name>/<name>.csv`` or ``datasets/<name>/<name>.csv`` manifest."""
+    found: set[str] = set()
+    for root in (FE_DIR, REPO_ROOT / "datasets"):
+        if not root.is_dir():
+            continue
+        for p in root.iterdir():
+            if p.is_dir() and not p.name.startswith(".") and p.name not in _NON_WORK_DIRS and (p / f"{p.name}.csv").is_file():
+                found.add(p.name)
+    return sorted(found)
 
 
 def apply_work_dir_override(
@@ -186,13 +198,14 @@ def apply_work_dir_override(
 
     Accepts either a path (e.g. ``metrics/mad`` or an absolute path) or a bare
     benchmark name (e.g. ``mad``, ``test_set_2`` -> ``metrics/<name>``). If a
-    matching manifest exists at ``datasets/<name>/<name>.csv``, ``cfg.set_csv``
-    is updated automatically so ``-w`` works without editing ``metrics/config.yaml``.
+    matching manifest exists at ``<work_dir>/<name>.csv`` (or falls back to
+    ``datasets/<name>/<name>.csv``), ``cfg.set_csv`` is updated automatically
+    so ``-w`` works without editing ``metrics/config.yaml``.
 
     When ``must_exist=True`` (the default), verifies that ``cfg.work_dir`` is an
     existing directory and raises ``FileNotFoundError`` otherwise. Set
     ``allow_dataset_manifest=True`` for entry-point scripts that legitimately
-    initialize a new work directory from an existing ``datasets/<name>/<name>.csv``.
+    initialize a new work directory from an existing dataset manifest.
     """
     if work_dir:
         raw = str(work_dir).strip()
@@ -204,13 +217,13 @@ def apply_work_dir_override(
                 wd = (REPO_ROOT / wd).resolve()
         cfg.work_dir = wd
 
-        candidate_csv = (REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv").resolve()
-        if candidate_csv.exists():
+        candidate_csv = resolve_manifest_csv(wd)
+        if candidate_csv is not None:
             cfg.set_csv = candidate_csv
 
     if must_exist and not cfg.work_dir.is_dir():
-        candidate_csv = (REPO_ROOT / "datasets" / cfg.work_dir.name / f"{cfg.work_dir.name}.csv").resolve()
-        if not (allow_dataset_manifest and candidate_csv.is_file()):
+        candidate_csv = resolve_manifest_csv(cfg.work_dir)
+        if not (allow_dataset_manifest and candidate_csv is not None):
             hint_parts: list[str] = []
             avail_wd = _available_work_dirs()
             if avail_wd:
@@ -218,7 +231,7 @@ def apply_work_dir_override(
             if allow_dataset_manifest:
                 avail_ds = _available_datasets()
                 if avail_ds:
-                    hint_parts.append(f"available datasets under datasets/: {', '.join(avail_ds)}")
+                    hint_parts.append(f"available datasets: {', '.join(avail_ds)}")
             hint = f" ({'; '.join(hint_parts)})" if hint_parts else ""
             raise FileNotFoundError(f"Work directory does not exist: {cfg.work_dir}{hint}")
 

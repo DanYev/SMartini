@@ -857,7 +857,9 @@ def reassign_records_with_nonbonded(
     wd_by_name = {wd.name: wd for wd in work_dirs}
     ds_smiles: dict[tuple[str, str], str] = {}
     for wd in work_dirs:
-        csv_path = REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv"
+        csv_path = wd / f"{wd.name}.csv"
+        if not csv_path.is_file():
+            csv_path = REPO_ROOT / "datasets" / wd.name / f"{wd.name}.csv"
         if csv_path.is_file():
             with open(csv_path, "r", newline="", encoding="utf-8") as fh:
                 for row in csv.DictReader(fh):
