@@ -33,7 +33,24 @@ def test_get_canonical_atom_rings_is_invariant_to_rdkit_order():
     canon_new = partitioning.get_canonical_atom_rings(_mock_mol_with_rings(order_new_rdkit))
 
     assert canon_old == canon_new
-    assert canon_new[0] == macrocycle
+    assert canon_new[0][0] == min(macrocycle)
+    assert set(canon_new[0]) == set(macrocycle)
+
+
+def test_get_canonical_atom_rings_is_invariant_to_rotation_and_direction():
+    """Cyclic rotations and reversals of a ring must yield the same tuple."""
+    ring = (4, 5, 6, 7, 8)
+    variants = [
+        ring,
+        (6, 7, 8, 4, 5),      # rotated forward
+        tuple(reversed(ring)),  # reversed
+        (5, 4, 8, 7, 6),      # rotated reverse
+    ]
+    results = [
+        partitioning.get_canonical_atom_rings(_mock_mol_with_rings((v,)))[0]
+        for v in variants
+    ]
+    assert all(res == (4, 5, 6, 7, 8) for res in results)
 
 
 def test_map_fragment_degree_fallback_only_returns_complete_mappings(monkeypatch):
