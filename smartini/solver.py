@@ -144,10 +144,11 @@ class CG_molecule:
 
         logger.info("Initiating coarse-graining for '%s' (forcepred=%s)", self.molname, self.forcepred)
         # INITIALIZE THE AA MOLECULE
-        logger.info("Embedding the AA molecule + MMFF optimization")
         self.molecule = Chem.Mol(self.molecule)
-        AllChem.EmbedMolecule(self.molecule, randomSeed=1)  # type: ignore[attr-defined]
-        AllChem.MMFFOptimizeMolecule(self.molecule, maxIters=1000, mmffVariant='MMFF94s')  # type: ignore[attr-defined]
+        if self.molecule.GetNumConformers() == 0:
+            logger.info("Embedding the AA molecule + MMFF optimization")
+            AllChem.EmbedMolecule(self.molecule, randomSeed=1)  # type: ignore[attr-defined]
+            AllChem.MMFFOptimizeMolecule(self.molecule, maxIters=1000, mmffVariant='MMFF94s')  # type: ignore[attr-defined]
         if not self.raw_molecule:
             self.raw_molecule = self.molecule  
         self.conformer = self.raw_molecule.GetConformer()

@@ -32,9 +32,11 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import importlib.util
 import json
 import logging
 import math
+import multiprocessing as mp
 import os
 import re
 import shutil
@@ -297,6 +299,124 @@ def _parse_int(value: str | None) -> int | None:
         return None
 
 
+def _load_pipeline_module(mod_name: str, script_path: Path):
+    spec = importlib.util.spec_from_file_location(mod_name, str(script_path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load pipeline module from {script_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _process_single_mol_worker(
+    mol_id: str,
+    row: dict[str, str],
+    csv_path: Path,
+    molecules_dir: Path,
+    mol_dir: Path,
+    use_vsites: bool,
+    logp_file: str | None,
+    allow_web: bool,
+    force: bool,
+    delta_f_map: dict[str, float],
+    print_ligand_info_fn: Any,
+    gen_aa_molecule_fn: Any,
+    ensure_ligand_sdf_fn: Any,
+    chem_mod: Any,
+    smartini_mod: Any,
+    result_queue: Any,
+) -> None:
+    """Execute steps 2 -> 3 for one molecule inside an isolated forked child."""
+    current_step = "prepare_inputs"
+    try:
+        _prepare_mol_inputs(row, csv_path, molecules_dir, use_vsites=use_vsites, force=force)
+        input_type = (row.get("input_type") or "smiles").strip().lower()
+        smiles_cfg = None if (input_type == "sdf" and (row.get("sdf_path") or "").strip()) else (row.get("smiles") or "").strip()
+
+        current_step = "2_preprocess_ligand"
+        ligand_sdf = ensure_ligand_sdf_fn(mol_dir, mol_id, smiles=smiles_cfg)
+        print_ligand_info_fn(ligand_sdf, mol_id)
+
+        current_step = "3_gen_cg_topo"
+        mol, raw_mol = gen_aa_molecule_fn(mol_id, from_file=ligand_sdf, use_openff=(not bool(smiles_cfg)))
+        smiles_no_iso = chem_mod.MolToSmiles(mol, isomericSmiles=False)
+        chem_mod.MolToPDBFile(raw_mol, str(mol_dir / f"{mol_id}_aa.pdb"))
+
+        cg_mol = smartini_mod.solver.CG_molecule(
+            mol,
+            smiles_no_iso,
+            mol_id,
+            use_vsites=use_vsites,
+            logp_file_name=logp_file or "logP_smi_extended.dat",
+            allow_web=allow_web,
+            raw_molecule=raw_mol,
+        )
+        cg_mol.process()
+
+        itp_path = mol_dir / f"{mol_id}_initial.itp"
+        pdb_path = mol_dir / f"{mol_id}.pdb"
+        map_path = mol_dir / f"{mol_id}.map"
+        cg_mol.to_itp(itp_path)
+        cg_mol.to_pdb(str(pdb_path))
+        cg_mol.output_map(str(map_path))
+
+        current_step = "parse_itp"
+        if not itp_path.is_file():
+            raise FileNotFoundError(f"Expected initial ITP not produced: {itp_path}")
+        beads = _parse_initial_itp_beads(itp_path)
+        if not beads:
+            raise ValueError(f"No CG beads parsed from {itp_path}")
+        bead_types = [b["bead_type"] for b in beads]
+
+        exp_logp = _parse_float(row.get("exp_logp"))
+        exp_dg_ow = round(exp_logp * RT_LN10, 4) if exp_logp is not None else None
+
+        missing_types = [bt for bt in bead_types if bt not in delta_f_map]
+        if missing_types:
+            logger.warning("[%s] Bead types missing from DELTA_F_TYPES: %s", mol_id, missing_types)
+            add_dg: float | None = None
+            err_add_dg: float | None = None
+        else:
+            add_dg = round(float(sum(delta_f_map[bt] for bt in bead_types)), 4)
+            err_add_dg = round(add_dg - exp_dg_ow, 4) if exp_dg_ow is not None else None
+
+        record: dict[str, Any] = {
+            "mol_id": mol_id,
+            "smiles": (row.get("smiles") or "").strip(),
+            "exp_logp": exp_logp,
+            "exp_dg_ow": exp_dg_ow,
+            "heavy_atoms": _parse_int(row.get("heavy_atoms")),
+            "mol_wt": _parse_float(row.get("mol_wt")),
+            "size_bin": (row.get("size_bin") or "").strip(),
+            "source": (row.get("source") or "").strip(),
+            "inchi_key": (row.get("inchi_key") or "").strip(),
+            "n_beads": len(beads),
+            "bead_types": bead_types,
+            "beads": beads,
+            "add_dg": add_dg,
+            "err_add_dg": err_add_dg,
+            "itp_file": str(itp_path.resolve()),
+            "pdb_file": str(pdb_path.resolve()) if pdb_path.is_file() else "",
+            "map_file": str(map_path.resolve()) if map_path.is_file() else "",
+            "completed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        }
+        _atomic_write_json(mol_dir / "cg_done.json", record)
+        (mol_dir / "failed.json").unlink(missing_ok=True)
+        result_queue.put(("ok", current_step, len(beads), bead_types, add_dg, exp_dg_ow, err_add_dg))
+    except (Exception, SystemExit) as exc:
+        err_msg = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else str(exc)
+        _atomic_write_json(
+            mol_dir / "failed.json",
+            {
+                "mol_id": mol_id,
+                "step": current_step,
+                "error": err_msg,
+                "failed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            },
+        )
+        result_queue.put(("err", current_step, err_msg))
+
+
 def run_cg_batch_worker(
     mol_ids: list[str],
     csv_path: Path,
@@ -321,14 +441,44 @@ def run_cg_batch_worker(
     manifest_by_id = {r["mol_id"]: r for r in manifest_rows}
     delta_f_map = read_delta_f_types()
 
+    # Pre-import RDKit, SMartini, and pipeline step functions ONCE per batch
+    if ntomp is not None:
+        os.environ["OMP_NUM_THREADS"] = str(ntomp)
+    os.environ["SM_BASE_CONFIG"] = str(base_cfg_path.resolve())
+    os.environ.pop("SM_CONFIG_YML", None)
+
+    use_fork = "fork" in mp.get_all_start_methods()
+    fork_ctx = None
+    print_ligand_info_fn = None
+    gen_aa_molecule_fn = None
+    ensure_ligand_sdf_fn = None
+    chem_mod = None
+    smartini_mod = None
+
+    if use_fork:
+        from rdkit import Chem as _Chem
+        import smartini as _smartini
+        from smartini.io import ensure_ligand_sdf as _ensure_ligand_sdf
+
+        step2_mod = _load_pipeline_module("smartini_step2_preprocess", PIPELINE_DIR / "2_preprocess_ligand.py")
+        step3_mod = _load_pipeline_module("smartini_step3_gen_cg_topo", PIPELINE_DIR / "3_gen_cg_topo.py")
+        print_ligand_info_fn = step2_mod.print_ligand_info
+        gen_aa_molecule_fn = step3_mod.gen_aa_molecule
+        ensure_ligand_sdf_fn = _ensure_ligand_sdf
+        chem_mod = _Chem
+        smartini_mod = _smartini
+        fork_ctx = mp.get_context("fork")
+
     succeeded: list[str] = []
     failed: list[tuple[str, str]] = []
+    per_mol_timeout = (mol_timeout * 2) if (mol_timeout is not None and mol_timeout > 0) else None
 
     logger.info(
-        "Starting CG batch (steps 2 -> 3) of %d molecules (%s..%s) | timeout=%ss | use_vsites=%s",
+        "Starting CG batch (steps 2 -> 3) of %d molecules (%s..%s) | mode=%s | timeout=%ss | use_vsites=%s",
         len(mol_ids),
         mol_ids[0],
         mol_ids[-1],
+        "fork" if use_fork else "subprocess",
         mol_timeout,
         use_vsites,
     )
@@ -356,6 +506,87 @@ def run_cg_batch_worker(
             failed.append((mol_id, msg))
             continue
 
+        if fork_ctx is not None:
+            q = fork_ctx.SimpleQueue()
+            proc = fork_ctx.Process(
+                target=_process_single_mol_worker,
+                args=(
+                    mol_id,
+                    row,
+                    csv_path,
+                    molecules_dir,
+                    mol_dir,
+                    use_vsites,
+                    logp_file,
+                    allow_web,
+                    force,
+                    delta_f_map,
+                    print_ligand_info_fn,
+                    gen_aa_molecule_fn,
+                    ensure_ligand_sdf_fn,
+                    chem_mod,
+                    smartini_mod,
+                    q,
+                ),
+            )
+            proc.start()
+            proc.join(per_mol_timeout)
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+                err_msg = f"TimeoutExpired after {per_mol_timeout}s"
+                logger.error("[%s] Failed (timeout): %s", mol_id, err_msg)
+                _atomic_write_json(
+                    mol_dir / "failed.json",
+                    {
+                        "mol_id": mol_id,
+                        "step": "fork_timeout",
+                        "error": err_msg,
+                        "failed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+                    },
+                )
+                failed.append((mol_id, err_msg))
+                continue
+
+            if not q.empty():
+                msg = q.get()
+                if msg[0] == "ok":
+                    _, _, n_beads, bead_types, add_dg, exp_dg_ow, err_add_dg = msg
+                    succeeded.append(mol_id)
+                    logger.info(
+                        "[%s] Done: %d beads (%s) | add_dg=%s | exp_dg_ow=%s | err=%s",
+                        mol_id,
+                        n_beads,
+                        " ".join(bead_types),
+                        add_dg,
+                        exp_dg_ow,
+                        err_add_dg,
+                    )
+                else:
+                    _, step, err_msg = msg
+                    logger.error("[%s] Failed at %s: %s", mol_id, step, err_msg)
+                    failed.append((mol_id, f"{step}: {err_msg}"))
+                continue
+
+            if proc.exitcode == 0 and _is_cg_completed(mol_id, molecules_dir):
+                succeeded.append(mol_id)
+            else:
+                err_msg = f"Child process exited abnormally (exitcode={proc.exitcode})"
+                logger.error("[%s] %s", mol_id, err_msg)
+                if not (mol_dir / "failed.json").is_file():
+                    _atomic_write_json(
+                        mol_dir / "failed.json",
+                        {
+                            "mol_id": mol_id,
+                            "step": "fork_crash",
+                            "error": err_msg,
+                            "failed_at": datetime.datetime.now().isoformat(timespec="seconds"),
+                        },
+                    )
+                failed.append((mol_id, err_msg))
+            continue
+
+        # Subprocess fallback (only when fork start method is unavailable)
         current_step = "prepare_inputs"
         try:
             _prepare_mol_inputs(row, csv_path, molecules_dir, use_vsites=use_vsites, force=force)
@@ -384,13 +615,13 @@ def run_cg_batch_worker(
             missing_types = [bt for bt in bead_types if bt not in delta_f_map]
             if missing_types:
                 logger.warning("[%s] Bead types missing from DELTA_F_TYPES: %s", mol_id, missing_types)
-                add_dg: float | None = None
-                err_add_dg: float | None = None
+                add_dg = None
+                err_add_dg = None
             else:
                 add_dg = round(float(sum(delta_f_map[bt] for bt in bead_types)), 4)
                 err_add_dg = round(add_dg - exp_dg_ow, 4) if exp_dg_ow is not None else None
 
-            record: dict[str, Any] = {
+            record = {
                 "mol_id": mol_id,
                 "smiles": (row.get("smiles") or "").strip(),
                 "exp_logp": exp_logp,

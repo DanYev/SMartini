@@ -11,12 +11,8 @@ if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
     os.environ.setdefault("SM_MOLNAME", sys.argv[1])
 
 import logging
-import MDAnalysis as mda
-import rdkit
 import smartini
 
-from pathlib import Path
-from openff.toolkit import Molecule
 from rdkit import Chem
 from rdkit.Chem import AllChem
 from smartini.config import CFG
@@ -26,24 +22,43 @@ logger = logging.getLogger("smartini")
 smartini.setup_logging(level=logging.INFO)
 
 
-def gen_aa_molecule(molname, from_file=None, from_smiles=None):
+def gen_aa_molecule(molname, from_file=None, from_smiles=None, use_openff=True):
+    mol = None
+    raw_mol = None
     if from_file is not None:
         logger.info("Reading molecule from file: %s", from_file)
+        if not use_openff:
+            cand = Chem.SDMolSupplier(str(from_file), removeHs=False)[0]
+            if cand is not None and cand.GetNumConformers() > 0:
+                if cand.GetNumAtoms() == cand.GetNumHeavyAtoms():
+                    cand = Chem.AddHs(cand, addCoords=True)
+                molecule = Chem.Mol(cand)
+                Chem.SanitizeMol(molecule)
+                raw_mol = Chem.Mol(molecule)
+                logger.info("Generated molecule with %d atoms (RDKit fast path)", molecule.GetNumAtoms())
+                return molecule, raw_mol
+        from openff.toolkit import Molecule
+
         loaded = Molecule.from_file(str(from_file), allow_undefined_stereo=True)
         mol = loaded[0] if isinstance(loaded, list) else loaded
     elif from_smiles is not None:
         logger.info("Generating molecule from SMILES: %s", from_smiles)
+        from openff.toolkit import Molecule
+
         mol = Molecule.from_smiles(from_smiles, allow_undefined_stereo=True)
         mol.generate_conformers(n_conformers=1)
     else:
         raise ValueError("Must provide either from_file or from_smiles")
     molecule = mol.to_rdkit()
+    raw_mol = mol.to_rdkit()
     Chem.SanitizeMol(molecule)
-    Chem.AddHs(molecule)
-    AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # Set Seed for random coordinate generation = 1.
-    AllChem.UFFOptimizeMolecule(molecule)
+    if molecule.GetNumAtoms() == molecule.GetNumHeavyAtoms():
+        molecule = Chem.AddHs(molecule, addCoords=molecule.GetNumConformers() > 0)
+    if molecule.GetNumConformers() == 0:
+        AllChem.EmbedMolecule(molecule, randomSeed=1, useRandomCoords=True)  # Set Seed for random coordinate generation = 1.
+        AllChem.UFFOptimizeMolecule(molecule)
     logger.info("Generated molecule with %d atoms", mol.n_atoms)
-    return molecule, mol.to_rdkit()
+    return molecule, raw_mol
 
 
 if __name__ == "__main__":
@@ -54,7 +69,7 @@ if __name__ == "__main__":
     mol_dir.mkdir(parents=True, exist_ok=True)
 
     ligand_sdf = ensure_ligand_sdf(wdir, molname, smiles=CFG.smiles)
-    mol, raw_mol = gen_aa_molecule(molname, from_file=ligand_sdf)
+    mol, raw_mol = gen_aa_molecule(molname, from_file=ligand_sdf, use_openff=(not bool(CFG.smiles)))
     smiles = Chem.MolToSmiles(mol, isomericSmiles=False)
     Chem.MolToPDBFile(raw_mol, str(mol_dir / f"{molname}_aa.pdb"))
     

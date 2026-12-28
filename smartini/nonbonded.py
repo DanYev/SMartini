@@ -256,38 +256,17 @@ def cyclic_smi_conversion(smi: str) -> str:
 def substruct2smi(bead, molecule, at_counts={}):
     """Substructure to SMILES conversion; also returns Wildman-Crippen logP and formal charge."""
     logger.debug("Entering substruct2smi() for bead %s", bead)
+    bead_set = set(bead)
     frag = rdchem.EditableMol(molecule)
+    for idx in range(molecule.GetNumAtoms() - 1, -1, -1):
+        if idx not in bead_set or molecule.GetAtomWithIdx(idx).GetAtomicNum() == 1:
+            frag.RemoveAtom(idx)
+    submol = frag.GetMol()
 
-    num_atoms = molecule.GetNumAtoms()
-    # First delete all hydrogens
-    for i in range(num_atoms):
-        if molecule.GetAtomWithIdx(i).GetSymbol() == "H":
-            submol = frag.GetMol()
-            for j in range(submol.GetNumAtoms()):
-                if (
-                    molecule.GetConformer().GetAtomPosition(i)[0]
-                    == submol.GetConformer().GetAtomPosition(j)[0]
-                ):
-                    frag.RemoveAtom(j)
-    n_heavy = frag.GetMol().GetNumAtoms()
+    wc_log_p = rdMolDescriptors.CalcCrippenDescriptors(submol)[0]
+    chg = sum(molecule.GetAtomWithIdx(i).GetFormalCharge() for i in bead)
 
-    # Then delete heavy atoms that aren't part of the CG bead
-    for atom_idx in range(n_heavy):
-        if atom_idx not in bead:
-            submol = frag.GetMol()
-            for j in range(submol.GetNumAtoms()):
-                if (
-                    molecule.GetConformer().GetAtomPosition(atom_idx)[0]
-                    == submol.GetConformer().GetAtomPosition(j)[0]
-                ):
-                    frag.RemoveAtom(j)
-
-    wc_log_p = rdMolDescriptors.CalcCrippenDescriptors(frag.GetMol())[0]
-    chg = 0
-    for i in bead:
-        chg += molecule.GetAtomWithIdx(i).GetFormalCharge()
-
-    smi = Chem.MolToSmiles(Chem.rdmolops.AddHs(frag.GetMol(), addCoords=True))
+    smi = Chem.MolToSmiles(Chem.rdmolops.AddHs(submol))
     converted_smi = False
     real_smi = None
     if "c" in smi or "n" in smi or "s" in smi:

@@ -241,65 +241,34 @@ class Topology:
         coords = self.coords
         nbeads = self.nbeads
 
+        all_bonds: set[tuple[int, int]] = set()
+        ring_diag_bonds: set[tuple[int, int]] = set()
+        adj_sets: dict[int, set[int]] = {}
+        for b in bondlist:
+            u, v = b[0], b[1]
+            pair = (u, v) if u < v else (v, u)
+            all_bonds.add(pair)
+            if b[-1] == "ring_diagonal":
+                ring_diag_bonds.add(pair)
+                continue
+            adj_sets.setdefault(u, set()).add(v)
+            adj_sets.setdefault(v, set()).add(u)
+        adj = {node: sorted(neis) for node, neis in adj_sets.items()}
+        seen_angles: set[tuple[int, int, int]] = set()
+
         for i in range(nbeads):
-            for j in range(nbeads): 
-                for k in range(nbeads):     
-
-                    # Check if all indices are different
-                    if i == j or j == k or i == k:
+            for j in adj.get(i, ()):
+                for k in adj.get(j, ()):
+                    if k == i:
+                        continue
+                    if (k, j, i) in seen_angles:
+                        continue
+                    ik_pair = (i, k) if i < k else (k, i)
+                    # Skip if all three are bonded or if ik is a ring_diagonal constraint
+                    if ik_pair in all_bonds:
                         continue
 
-                    # Check if angle already exists
-                    stop_iteration = False
-                    for a in self.angles:
-                        it, jt, kt = a[0], a[1], a[2]
-                        if i == kt and j == jt and k == it:
-                            stop_iteration = True
-                            break
-                    if stop_iteration:
-                        continue
-
-                    # # Check if all of them are in one ring
-                    # for ring in self.ringbeads:
-                    #     if i in ring and j in ring and k in ring:
-                    #         stop_iteration = True
-                    #         break
-                    # if stop_iteration:
-                    #     continue
-
-                    # Check if all are bonded
-                    ij_bonded = False
-                    jk_bonded = False
-                    ik_bonded = False
-                    ij_ring_diagonal = False
-                    jk_ring_diagonal = False
-                    ik_ring_diagonal = False
-                    for b in bondlist:
-                        connectivity = b[:2]
-                        is_ring_diag = b[-1] == "ring_diagonal"
-                        if i in connectivity and j in connectivity:
-                            ij_bonded = True
-                            if is_ring_diag:
-                                ij_ring_diagonal = True
-                        if j in connectivity and k in connectivity:
-                            jk_bonded = True
-                            if is_ring_diag:
-                                jk_ring_diagonal = True
-                        if i in connectivity and k in connectivity:
-                            ik_bonded = True
-                            if is_ring_diag:
-                                ik_ring_diagonal = True
-
-                    # Skip angles involving ring_diagonal constraints
-                    if ij_ring_diagonal or jk_ring_diagonal or ik_ring_diagonal:
-                        continue
-                    # If all three are bonded, skip. If only ij and jk are bonded, keep.
-                    if ij_bonded and jk_bonded and ik_bonded:
-                        continue
-                    # Skip if they do not form a chain (i-j-k or k-j-i)
-                    if not (ij_bonded and jk_bonded):
-                        continue
-
+                    seen_angles.add((i, j, k))
                     # Measure angle between i, j, and k.
                     angle = (
                         180.0
@@ -315,11 +284,11 @@ class Topology:
                             )
                         )
                     )
-                    
+
                     funct = 1
                     force_const = 250.0
                     self.angles.append([i, j, k, funct, angle, force_const, ""])
-    
+
     def build_dihedrals(self):
         """Build dihedrals data structure and return num_ar."""
         logger.info("Building dihedrals...")
@@ -337,81 +306,50 @@ class Topology:
         bondlist = self.bonds + self.constraints
         nbeads = self.nbeads
 
+        all_bonds: set[tuple[int, int]] = set()
+        ring_diag_bonds: set[tuple[int, int]] = set()
+        adj_all_sets: dict[int, set[int]] = {}
+        adj_non_diag_sets: dict[int, set[int]] = {}
+        for b in bondlist:
+            u, v = b[0], b[1]
+            pair = (u, v) if u < v else (v, u)
+            all_bonds.add(pair)
+            adj_all_sets.setdefault(u, set()).add(v)
+            adj_all_sets.setdefault(v, set()).add(u)
+            if _is_ring_diagonal(b):
+                ring_diag_bonds.add(pair)
+            else:
+                adj_non_diag_sets.setdefault(u, set()).add(v)
+                adj_non_diag_sets.setdefault(v, set()).add(u)
+
+        adj_all = {node: sorted(neis) for node, neis in adj_all_sets.items()}
+        adj_non_diag = {node: sorted(neis) for node, neis in adj_non_diag_sets.items()}
+        ring_sets = [set(r) for r in self.ringbeads]
+        seen_dihedrals: set[tuple[int, int, int, int]] = set()
+
         # Dihedrals
         for i in range(nbeads):
-            for j in range(nbeads):
-                for k in range(nbeads):
-                    for l in range(nbeads):
-
-                        # Check if all indices are different
-                        if  i == j or i == k or i == l or j == k or j == l or k == l:
+            for j in adj_non_diag.get(i, ()):
+                for k in adj_all.get(j, ()):
+                    if k == i:
+                        continue
+                    jk_pair = (j, k) if j < k else (k, j)
+                    jk_is_diag = jk_pair in ring_diag_bonds
+                    for l in adj_non_diag.get(k, ()):
+                        if l == i or l == j:
                             continue
-
-                        # Check if dihedral already exists (in either direction)
-                        stop_iteration = False
-                        for dih in self.dihedrals:
-                            if dih[0] == l and dih[1] == k and dih[2] == j and dih[3] == i:
-                                stop_iteration = True
-                                break
-                        if stop_iteration:
+                        if (l, k, j, i) in seen_dihedrals:
                             continue
-
-                        # Check if all are bonded (for proper dihedral chains)
-                        ij_bonded = False
-                        jk_bonded = False
-                        kl_bonded = False
-                        ik_bonded = False
-                        jl_bonded = False
-                        il_bonded = False
-                        ij_ring_diagonal = False
-                        kl_ring_diagonal = False
-                        jk_ring_diagonal = False
-                        for b in bondlist:
-                            connectivity = b[:2]
-                            if i in connectivity and j in connectivity:
-                                ij_bonded = True
-                                if _is_ring_diagonal(b):
-                                    ij_ring_diagonal = True
-                            if j in connectivity and k in connectivity:
-                                jk_bonded = True
-                                if _is_ring_diagonal(b):
-                                    jk_ring_diagonal = True
-                            if k in connectivity and l in connectivity:
-                                kl_bonded = True
-                                if _is_ring_diagonal(b):
-                                    kl_ring_diagonal = True
-                            if i in connectivity and k in connectivity:
-                                ik_bonded = True
-                            if j in connectivity and l in connectivity:
-                                jl_bonded = True
-                            if i in connectivity and l in connectivity:
-                                il_bonded = True
-
-                        # Exclude dihedrals whose terminal bond is a ring diagonal.
-                        # (These constraints are added to stabilize rings and
-                        # should not define torsional terms.)
-                        if ij_ring_diagonal or kl_ring_diagonal:
+                        il_pair = (i, l) if i < l else (l, i)
+                        # Skip if any shortcut bonds exist (not a proper dihedral chain)
+                        if il_pair in all_bonds:
                             continue
-
                         # Ring diagonal should only be involved in one dihedral for its own ring
-                        if jk_ring_diagonal:
-                            stop_iteration = True
-                            for ring in self.ringbeads:
-                                if {i, j, k, l} == set(ring):
-                                    stop_iteration = False
-                                    break
-                        if stop_iteration:
-                            continue
-                        
-                        # # Skip if any shortcut bonds exist (not a proper dihedral chain)
-                        if (il_bonded):
+                        if jk_is_diag and not any({i, j, k, l} == rs for rs in ring_sets):
                             continue
 
-                        # Skip if they do not form a chain (i-j-k-l)
-                        if not (ij_bonded and jk_bonded and kl_bonded):
-                            continue
-
-                        # Measure dihedral angle between i, j, k, and l.    
+                        seen_dihedrals.add((i, j, k, l))
+                        # Measure dihedral angle between i, j, k, and l.
                         r1 = coords[j] - coords[i]
                         r2 = coords[k] - coords[j]
                         r3 = coords[l] - coords[k]
@@ -420,8 +358,8 @@ class Topology:
                         r2 /= np.linalg.norm(r2)
                         cosphi = np.dot(p1, p2)
                         sinphi = np.dot(r2, np.cross(p1, p2))
-                        angle = 180.0 / math.pi * np.arctan2(sinphi, cosphi)                       
-            
+                        angle = 180.0 / math.pi * np.arctan2(sinphi, cosphi)
+
                         forc_const = 10.0
                         angle = (180 + angle) % 360
                         multiplicity = 1  # Default multiplicity
