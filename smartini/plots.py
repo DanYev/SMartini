@@ -10,7 +10,6 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from .lpmath import (
-    boltzmann_inversion_bond,
     wrap_to_180,
     gmm_pdf_1d,
     circular_mean,

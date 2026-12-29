@@ -2,36 +2,23 @@ import logging
 import math
 import os
 import random
-import sys
 import numpy as np
-import requests
 from collections import defaultdict
 from copy import deepcopy
 from itertools import chain
 from typing import Any, Optional
-from bs4 import BeautifulSoup
 from rdkit import Chem, RDConfig
-from rdkit.Chem import AllChem, ChemicalFeatures, rdMolDescriptors, rdchem
+from rdkit.Chem import AllChem, ChemicalFeatures, rdMolDescriptors
 
 from .config import CFG
-from . import nonbonded, output, partitioning
+from . import output, partitioning
 from .nonbonded import (
-    DELTA_F_TYPES,
-    EXPLICIT_BEAD_OVERRIDES,
-    convert_log_k,
-    count_letters,
-    cyclic_smi_conversion,
-    determine_bead_type,
-    find_closest_logPvalue,
     get_bead_types,
-    mad,
     read_delta_f_types,
-    resolve_context_delta_f,
     smi2alogps,
-    substruct2smi,
 )
 from .sanifix4 import AdjustAromaticNs
-from .topology import Topology, run_bartender
+from .topology import Topology
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +54,7 @@ class CG_molecule:
     def __init__(self, molecule, mol_smi, molname,
         specify_beads=None, min_beads=None, max_beads=None,
         use_vsites=True, symmetrize_rings: bool | list[int] | None = False, forcepred=True, raw_molecule=None,
-        bartenderfname=None, bartender=None, logp_file_name="logP_smi_extended.dat",
+        logp_file_name="logP_smi_extended.dat",
         allow_web: bool = False,
         bead_gnn_model: Optional[str] = None,
         bead_gnn_max_step: Optional[int] = None):
@@ -96,17 +83,12 @@ class CG_molecule:
         raw_molecule : rdkit.Chem.Mol, optional
             Original molecule before any modifications (used for coordinate
             extraction).  Defaults to ``molecule`` when not supplied.
-        bartenderfname : str, optional
-            Path for Bartender topology output; Bartender output is skipped if None.
-        bartender : bool, optional
-            Enable Bartender output generation.
         logp_file_name : str, optional
             Filename of the logP reference table bundled with the package.
         """
         # NOTE _ha refers to heavy atoms, _aa refers to all atoms (including hydrogens),
 
         # Store all arguments as instance attributes
-        # AutoM3 new arguments : mol_smi, simple_model, bartenderfname, bartender, logp_file
         self.molecule = molecule
         self.smiles = mol_smi
         self.molname = molname

@@ -19,7 +19,6 @@ from smartini.lpmath import (
     calculate_internal_coordinates,
     boltzmann_inversion_bond,
     fit_type1_angle,
-    fit_type2_angle,
     fit_type10_angle,
     fit_type9_dihedral,
     fit_type11_dihedral,

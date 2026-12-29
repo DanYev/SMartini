@@ -1,7 +1,6 @@
 import copy
 import pickle
 import logging
-import shutil
 import sys
 from pathlib import Path
 
@@ -10,7 +9,6 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 import numpy as np
-import matplotlib.pyplot as plt
 import smartini
 
 from dataclasses import dataclass
@@ -18,7 +16,6 @@ from pathlib import Path
 from typing import Any, Dict, Tuple, Optional
 from smartini.lpmath import (
     read_cg_trajectory,
-    read_cog_trajectory,
     calculate_internal_coordinates,
     _eval_type9_potential,
     _eval_type11_potential,

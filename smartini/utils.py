@@ -19,7 +19,6 @@ import subprocess as sp
 import shutil
 import time
 import tracemalloc
-import warnings
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path

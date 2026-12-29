@@ -1,12 +1,11 @@
 import itertools
 import logging
-import multiprocessing as mp
 from collections import namedtuple
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms
 from . import optimization_cy as opcy  # type: ignore[attr-defined]
-from .utils import timeit, memprofit
+from .utils import timeit
 from .config import CFG
 
 logger = logging.getLogger(__name__)

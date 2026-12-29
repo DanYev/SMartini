@@ -12,13 +12,13 @@ import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from smartini.solver import (
-    CG_molecule,
+from smartini.nonbonded import (
     resolve_context_delta_f,
     determine_bead_type,
     get_bead_types,
     smi2alogps,
 )
+from smartini.solver import CG_molecule
 
 
 def _mol_with_features(smiles: str):
