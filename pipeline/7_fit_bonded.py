@@ -930,7 +930,7 @@ def run_smart_fitting(
                 aa_internal,
                 best_cg,
                 best_topo,
-                output_file=wdir_path / "png" / "cg_vs_aa.png",
+                output_file=wdir_path / "png" / "cva.png",
             )
 
         return summary

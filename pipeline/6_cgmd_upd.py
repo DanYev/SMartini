@@ -853,5 +853,5 @@ if __name__ == "__main__":
             aa_internal,
             cg_internal,
             topo,
-            output_file=wdir / "png" / "cg_vs_aa.png",
+            output_file=wdir / "png" / "cva.png",
         )
