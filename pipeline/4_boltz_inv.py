@@ -26,6 +26,7 @@ from smartini.lpmath import (
     lincs_spectral_radius,
     reb_min_k,
     harmonic_angle_reaches_linearity,
+    compute_shared_dihedral_counts,
 )
 from smartini.plots import plot_internal_coordinates
 
@@ -410,14 +411,15 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
-    central_bond_counts: dict[tuple[int, int], int] = {}
-    for _i, _j, _k, _l in dihedrals_by_key:
-        jk = (_j, _k) if _j < _k else (_k, _j)
-        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+    shared_counts = (
+        compute_shared_dihedral_counts(dihedrals_by_key.keys(), getattr(updated_topo, "ringbeads", None))
+        if CFG.scale_shared_dihedrals
+        else {}
+    )
 
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
-        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
+        n_shared = shared_counts.get((i, j, k, l), 1) if CFG.scale_shared_dihedrals else 1
         dih_type = existing_terms[0][4] 
         if dih_type == 9:  
             new_dihedrals.extend(existing_terms)
@@ -548,14 +550,15 @@ def boltzmann_invert_dihedrals(topo,
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
-    central_bond_counts: dict[tuple[int, int], int] = {}
-    for _i, _j, _k, _l in dihedrals_by_key:
-        jk = (_j, _k) if _j < _k else (_k, _j)
-        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+    shared_counts = (
+        compute_shared_dihedral_counts(dihedrals_by_key.keys(), getattr(updated_topo, "ringbeads", None))
+        if CFG.scale_shared_dihedrals
+        else {}
+    )
 
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
-        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
+        n_shared = shared_counts.get((i, j, k, l), 1) if CFG.scale_shared_dihedrals else 1
         data = internal_coords.get((i, j, k, l, "dihedral"))
 
         if data is None:
@@ -611,12 +614,12 @@ def boltzmann_invert_dihedrals(topo,
                 nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
+            theta_1 = np.radians(90.0 if a1 is None else a1)
+            theta_2 = np.radians(90.0 if a2 is None else a2)
+            sin3_prod = float((np.sin(theta_1) ** 3) * (np.sin(theta_2) ** 3))
             if CFG.scale_by_sin3_for_type11:
-                theta_1 = np.radians(90.0 if a1 is None else a1)
-                theta_2 = np.radians(90.0 if a2 is None else a2)
-                scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
-                kphi /= scale
-            if n_shared > 1 and CFG.scale_by_sin3_for_type11:
+                kphi /= max(sin3_prod, 0.1)
+            if n_shared > 1 and (CFG.scale_by_sin3_for_type11 or sin3_prod >= 0.25):
                 kphi /= float(n_shared)
             kphi = float(np.clip(kphi, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])

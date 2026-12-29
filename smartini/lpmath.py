@@ -1327,3 +1327,62 @@ def compute_internal_wasserstein(
             "dihedral": per_dihedral,
         }
     return result
+
+
+def compute_shared_dihedral_counts(
+    dihedral_keys,
+    ringbeads=None,
+) -> Dict[Tuple[int, int, int, int], int]:
+    """Return effective sharing count for each dihedral quartet ``(i, j, k, l)``.
+
+    Counts both:
+    - dihedrals sharing the same undirected central bond ``(min(j, k), max(j, k))``
+    - exo-ring flip dihedrals attached to the same ring and anchor bead:
+      ``{j, k, l} ⊆ ring`` with ``i ∉ ring`` (anchor ``j``) or
+      ``{i, j, k} ⊆ ring`` with ``l ∉ ring`` (anchor ``k``).
+
+    Returns ``max(central_bond_count, max_ring_flip_count)`` for each quartet.
+    """
+    keys = [(int(i), int(j), int(k), int(l)) for i, j, k, l in dihedral_keys]
+
+    central_bond_counts: Dict[Tuple[int, int], int] = {}
+    for _i, j, k, _l in keys:
+        jk = (j, k) if j < k else (k, j)
+        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+
+    ring_sets = []
+    if ringbeads:
+        for r_idx, ring in enumerate(ringbeads):
+            rset = {int(b) for b in ring}
+            if len(rset) >= 3:
+                ring_sets.append((r_idx, rset))
+
+    ring_flip_counts: Dict[Tuple[int, int], int] = {}
+    key_ring_flip_keys: Dict[Tuple[int, int, int, int], list[Tuple[int, int]]] = {}
+    if ring_sets:
+        for key in keys:
+            i, j, k, l = key
+            matched: list[Tuple[int, int]] = []
+            for r_idx, rset in ring_sets:
+                if i not in rset and {j, k, l}.issubset(rset):
+                    rf_key = (r_idx, j)
+                    matched.append(rf_key)
+                    ring_flip_counts[rf_key] = ring_flip_counts.get(rf_key, 0) + 1
+                elif l not in rset and {i, j, k}.issubset(rset):
+                    rf_key = (r_idx, k)
+                    matched.append(rf_key)
+                    ring_flip_counts[rf_key] = ring_flip_counts.get(rf_key, 0) + 1
+            if matched:
+                key_ring_flip_keys[key] = matched
+
+    result: Dict[Tuple[int, int, int, int], int] = {}
+    for key in keys:
+        _i, j, k, _l = key
+        jk = (j, k) if j < k else (k, j)
+        count = central_bond_counts.get(jk, 1)
+        for rf_key in key_ring_flip_keys.get(key, ()):
+            rf_count = ring_flip_counts.get(rf_key, 1)
+            if rf_count > count:
+                count = rf_count
+        result[key] = count
+    return result

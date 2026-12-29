@@ -27,6 +27,7 @@ from smartini.lpmath import (
     circular_mean,
     wrap_to_180,
     reb_min_k,
+    compute_shared_dihedral_counts,
 )
 from smartini.plots import plot_internal_coordinates_overlay
 from smartini.config import CFG
@@ -661,18 +662,23 @@ def update_dihedrals(
         cg_density = np.clip(cg_density, CFG.min_prob, None)
         cg_density /= np.sum(cg_density)
 
+        i, j, k, l = (int(terms[0][0]), int(terms[0][1]), int(terms[0][2]), int(terms[0][3]))
+        theta_ijk_avg = _mean_aa_adjacent_angle(i, j, k)
+        theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
+        sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
+        sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
+        sin3_prod = float((sin_ijk ** 3) * (sin_jkl ** 3))
         if fit_params is not None:
             g = 1.0 if gain is None else float(gain)
             alpha = min(float(fit_params.alpha_dihedral) * g, float(fit_params.alpha_cap_dihedral))
             alpha = max(alpha, 0.0)
         else:
             alpha = CFG.alpha_max
-        if n_shared > 1 and CFG.scale_by_sin3_for_type11:
+        if n_shared > 1 and (CFG.scale_by_sin3_for_type11 or sin3_prod >= 0.25):
             alpha /= float(n_shared)
         pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
         pmf -= np.min(pmf)
         weights = np.power(np.maximum(aa_density, cg_density), 0.25)
-        i, j, k, l = (int(terms[0][0]), int(terms[0][1]), int(terms[0][2]), int(terms[0][3]))
         k_phi_new, a_new = _fit_type11_to_target(
             pmf,
             weights=weights,
@@ -680,11 +686,7 @@ def update_dihedrals(
         )
 
         if CFG.scale_by_sin3_for_type11:
-            theta_ijk_avg = _mean_aa_adjacent_angle(i, j, k)
-            theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
-            sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
-            sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
-            scale_cbt = max(float((sin_ijk ** 3) * (sin_jkl ** 3)), 0.1)
+            scale_cbt = max(sin3_prod, 0.1)
             k_phi_new = float(k_phi_new / scale_cbt)
 
         k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
@@ -704,15 +706,16 @@ def update_dihedrals(
         key = (int(dihedral[0]), int(dihedral[1]), int(dihedral[2]), int(dihedral[3]))
         dihedrals_by_key.setdefault(key, []).append(dihedral)
 
-    central_bond_counts: dict[tuple[int, int], int] = {}
-    for _i, _j, _k, _l in dihedrals_by_key:
-        jk = (_j, _k) if _j < _k else (_k, _j)
-        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+    shared_counts = (
+        compute_shared_dihedral_counts(dihedrals_by_key.keys(), getattr(topo, "ringbeads", None))
+        if CFG.scale_shared_dihedrals
+        else {}
+    )
 
     for (i, j, k, l), terms in dihedrals_by_key.items():
         aa_vals = aa_internal.get((i, j, k, l, "dihedral"))
         cg_vals = cg_internal.get((i, j, k, l, "dihedral"))
-        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
+        n_shared = shared_counts.get((i, j, k, l), 1) if CFG.scale_shared_dihedrals else 1
 
         gain: Optional[float] = None
         if fit_params is not None:

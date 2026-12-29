@@ -610,3 +610,57 @@ def test_shared_central_bond_dihedral_scaling(monkeypatch):
     for row_u, row_s in zip(cbt_unscaled.dihedrals, cbt_scaled.dihedrals):
         assert row_u[4] == 11 and row_s[4] == 11
         assert row_s[5] == pytest.approx(row_u[5], rel=1e-6)
+
+
+def test_shared_ring_flip_dihedrals_and_nonlinear_cbt(monkeypatch):
+    from smartini.config import CFG
+    from smartini.lpmath import compute_shared_dihedral_counts
+
+    mod4 = _load_pipeline_module("4_boltz_inv.py", "pipeline_step4_ring_shared_test")
+
+    # FTA-like exo-ring flip quartet group around 3-bead ring [7, 9, 10] with anchor 7
+    ring_quartets = [
+        (6, 7, 9, 10),
+        (6, 7, 10, 9),
+        (8, 7, 9, 10),
+        (8, 7, 10, 9),
+    ]
+    other_quartets = [
+        (0, 1, 2, 3),  # unique central bond (1, 2), not an exo-ring flip
+        (1, 4, 5, 6),  # unique central bond (4, 5), not an exo-ring flip
+    ]
+    counts = compute_shared_dihedral_counts(ring_quartets + other_quartets, ringbeads=[[7, 9, 10]])
+    for q in ring_quartets:
+        assert counts[q] == 4
+    for q in other_quartets:
+        assert counts[q] == 1
+
+    # Non-linear CBT (theta=100, 70 deg -> sin3_prod >= 0.25) IS divided by n_shared
+    # even when scale_by_sin3_for_type11=False.
+    rng = np.random.default_rng(7)
+    samples_aa = np.concatenate([rng.normal(0.0, 15.0, 600), rng.normal(180.0, 15.0, 600)])
+    ic_aa = {(i, j, k, l, "dihedral"): samples_aa for i, j, k, l in ring_quartets}
+
+    monkeypatch.setattr(CFG, "scale_by_sin3_for_type11", False)
+    monkeypatch.setattr(CFG, "use_type11_for_linear", True)
+    topo_nl_cbt = SimpleNamespace(
+        bonds=[],
+        constraints=[],
+        ringbeads=[[7, 9, 10]],
+        angles=[
+            [6, 7, 9, 1, 100.0, 10.0, ""],
+            [6, 7, 10, 1, 100.0, 10.0, ""],
+            [8, 7, 9, 1, 100.0, 10.0, ""],
+            [8, 7, 10, 1, 100.0, 10.0, ""],
+            [7, 9, 10, 1, 70.0, 100.0, ""],
+            [7, 10, 9, 1, 70.0, 100.0, ""],
+        ],
+        dihedrals=[[i, j, k, l, 11, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, ""] for i, j, k, l in ring_quartets],
+    )
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", False)
+    nl_unscaled, _ = mod4.boltzmann_invert_dihedrals(topo_nl_cbt, ic_aa)
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", True)
+    nl_scaled, _ = mod4.boltzmann_invert_dihedrals(topo_nl_cbt, ic_aa)
+    for row_u, row_s in zip(nl_unscaled.dihedrals, nl_scaled.dihedrals):
+        assert row_u[4] == 11 and row_s[4] == 11
+        assert row_s[5] == pytest.approx(row_u[5] / 4.0, rel=1e-6)
