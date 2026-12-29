@@ -188,6 +188,56 @@ def _sign_flip_fraction(
     return (n_flips / n_checks) if n_checks > 0 else 0.0
 
 
+def _throttle_spiking_terms(
+    base_per_term: Optional[dict[str, dict[Any, float]]],
+    cand_per_term: Optional[dict[str, dict[Any, float]]],
+    term_scales: dict[str, dict[Any, float]],
+    thresh: float = 0.03,
+) -> list[str]:
+    """Halve update scale for terms whose W1 jumped by more than ``thresh``.
+
+    A term already throttled to ``<= 0.15`` is temporarily frozen (``0.0``)
+    so it cannot keep destabilizing coupled terms.
+    """
+    if not base_per_term or not cand_per_term:
+        return []
+    throttled: list[str] = []
+    for group in ("bond", "constraint", "angle", "dihedral"):
+        bmap = base_per_term.get(group, {})
+        cmap = cand_per_term.get(group, {})
+        smap = term_scales.setdefault(group, {})
+        for key, cval in cmap.items():
+            if key not in bmap:
+                continue
+            delta = float(cval) - float(bmap[key])
+            if delta > thresh:
+                old_s = float(smap.get(key, 1.0))
+                if old_s <= 0.0:
+                    continue
+                new_s = 0.0 if old_s <= 0.15 else max(0.1, round(old_s * 0.5, 4))
+                smap[key] = new_s
+                throttled.append(f"{group}{key}:{old_s:.2f}->{new_s:.2f}(+{delta:.3f})")
+    return throttled
+
+
+def _format_worst_terms(
+    per_term_w1: Optional[dict[str, dict[Any, float]]],
+    top_k: int = 3,
+) -> str:
+    if not per_term_w1:
+        return ""
+    items: list[tuple[float, str]] = []
+    for group in ("bond", "angle", "dihedral"):
+        gmap = per_term_w1.get(group, {})
+        for key, val in gmap.items():
+            if val is not None and np.isfinite(val):
+                items.append((float(val), f"{group[0]}{key}={float(val):.3f}"))
+    if not items:
+        return ""
+    items.sort(key=lambda x: x[0], reverse=True)
+    return ", ".join(label for _, label in items[:top_k])
+
+
 def _params_snapshot(params: FitParams) -> dict[str, Any]:
     return {
         "alpha_bond": round(float(params.alpha_bond), 4),
@@ -222,7 +272,14 @@ class AdaptiveFitController:
         self.no_improve_streak: int = 0
         self.tried_actions_on_best: set[str] = set()
         self.damp_count_on_best: int = 0
+        self.spike_count_on_best: int = 0
         self.last_action: Optional[str] = None
+        self.term_scales: dict[str, dict[Any, float]] = {
+            "bond": {},
+            "constraint": {},
+            "angle": {},
+            "dihedral": {},
+        }
 
     def _get_alpha(self, group: str) -> float:
         return float(getattr(self.params, f"alpha_{group}"))
@@ -270,7 +327,12 @@ class AdaptiveFitController:
             self.no_improve_streak = 0
             self.tried_actions_on_best.clear()
             self.damp_count_on_best = 0
+            self.spike_count_on_best = 0
             self.params.focus_group = None
+            for smap in self.term_scales.values():
+                for key, val in list(smap.items()):
+                    if val > 0.0 and val < 1.0:
+                        smap[key] = min(1.0, round(val * 1.25, 4))
 
             if (
                 len(step_metrics) >= 2
@@ -303,13 +365,69 @@ class AdaptiveFitController:
             return False, diagnosis, action
 
         if spiked:
-            self._set_alpha(worst, self._get_alpha(worst) * 0.5)
-            self._scale_k_damp(worst, 0.65)
-            self.params.bad_boost_max = float(max(1.3, self.params.bad_boost_max * 0.8))
-            if worst == "dihedral":
-                self.params.dihedral_smooth_sigma = float(max(1.0, self.params.dihedral_smooth_sigma + 0.5))
-            diagnosis = "w1_spike"
-            action = f"spike_damp_{worst}"
+            self.spike_count_on_best += 1
+            throttled = _throttle_spiking_terms(
+                start_metrics.get("per_term_w1"),
+                end_metrics.get("per_term_w1"),
+                self.term_scales,
+                thresh=0.03,
+            )
+            if throttled:
+                logger.info("Throttled spiking terms: %s", ", ".join(throttled[:8]))
+
+            spiked_groups: set[str] = set()
+            for g, _ in _GROUP_KEY_MAP:
+                sm = _group_mean(start_metrics, g)
+                em = _group_mean(end_metrics, g)
+                if sm is not None and em is not None and em > sm + 0.01:
+                    spiked_groups.add(g)
+            spiked_groups.add(worst)
+            for g in spiked_groups:
+                self._set_alpha(g, self._get_alpha(g) * 0.5)
+                self._scale_k_damp(g, 0.65)
+            self.params.bad_boost_max = float(max(1.2, self.params.bad_boost_max * 0.8))
+
+            if self.spike_count_on_best == 1:
+                if worst == "dihedral":
+                    self.params.dihedral_smooth_sigma = float(
+                        min(1.5, max(1.0, self.params.dihedral_smooth_sigma + 0.5))
+                    )
+                diagnosis = "w1_spike"
+                action = f"spike_damp_{worst}"
+                self.tried_actions_on_best.add(action)
+                self.last_action = action
+                return False, diagnosis, action
+
+            # Repeated spike on same best: escalate instead of repeating spike_damp
+            ang_mean = _group_mean(start_metrics, "angle") or 0.0
+            start_ang_map = (start_metrics.get("per_term_w1") or {}).get("angle", {})
+            max_ang_w1 = max((float(v) for v in start_ang_map.values()), default=0.0)
+            angles_coupled = (ang_mean > 0.03) or (max_ang_w1 > 0.05) or ("angle" in spiked_groups)
+
+            if angles_coupled and "focus_angle" not in self.tried_actions_on_best:
+                self.params.focus_group = "angle"
+                self._set_alpha("angle", min(0.15, self._get_alpha("angle")))
+                diagnosis = "w1_spike_coupling"
+                action = "focus_angle"
+            elif f"focus_{worst}" not in self.tried_actions_on_best:
+                self.params.focus_group = worst
+                diagnosis = "w1_spike_isolate"
+                action = f"focus_{worst}"
+            elif "relax_lock" not in self.tried_actions_on_best:
+                self.params.focus_group = None
+                self.params.lock_w1 = float(max(0.0, 0.5 * self.base_lock_w1))
+                for g in ("bond", "angle", "dihedral"):
+                    self._set_alpha(g, 0.05)
+                diagnosis = "w1_spike_relax"
+                action = "relax_lock"
+            else:
+                self.params.focus_group = None
+                for g in ("bond", "angle", "dihedral"):
+                    self._set_alpha(g, self._get_alpha(g) * 0.5)
+                    self._scale_k_damp(g, 0.7)
+                diagnosis = "w1_spike_fine"
+                action = "joint_fine"
+
             self.tried_actions_on_best.add(action)
             self.last_action = action
             return False, diagnosis, action
@@ -349,7 +467,9 @@ class AdaptiveFitController:
             self._set_alpha(worst, self._get_alpha(worst) * 0.5)
             self._scale_k_damp(worst, 0.65)
             if worst == "dihedral" and "smooth_dih" not in self.tried_actions_on_best:
-                self.params.dihedral_smooth_sigma = float(max(1.0, self.params.dihedral_smooth_sigma + 0.5))
+                self.params.dihedral_smooth_sigma = float(
+                    min(1.5, max(1.0, self.params.dihedral_smooth_sigma + 0.5))
+                )
                 self.tried_actions_on_best.add("smooth_dih")
             self.damp_count_on_best += 1
             diagnosis = "oscillation"
@@ -366,7 +486,9 @@ class AdaptiveFitController:
             diagnosis = "stagnation"
             action = "boost"
         elif worst == "dihedral" and "smooth_dih" not in self.tried_actions_on_best:
-            self.params.dihedral_smooth_sigma = float(max(1.5, self.params.dihedral_smooth_sigma + 0.5))
+            self.params.dihedral_smooth_sigma = float(
+                min(1.5, max(1.5, self.params.dihedral_smooth_sigma + 0.5))
+            )
             self.params.focus_group = "dihedral"
             self._set_alpha("dihedral", min(0.25, max(self.alpha_min, self._get_alpha("dihedral"))))
             diagnosis = "dihedral_noise"
@@ -679,6 +801,7 @@ def run_smart_fitting(
                         itp_path,
                         fit_params=controller.params,
                         per_term_w1=current_metrics.get("per_term_w1"),
+                        per_term_scale=controller.term_scales,
                     )
                     try:
                         run_md_fn(nsteps_val, None, True)
@@ -708,8 +831,9 @@ def run_smart_fitting(
                     })
 
                     cand_score = float(cand_metrics["max_mean_w1"])
+                    worst_str = _format_worst_terms(cand_metrics.get("per_term_w1"), top_k=3)
                     logger.info(
-                        "[%s]   step %d/%d: bonds=%s | angles=%s | dihedrals=%s | max=%.5f",
+                        "[%s]   step %d/%d: bonds=%s | angles=%s | dihedrals=%s | max=%.5f%s",
                         mol_name,
                         step_idx,
                         steps_per_cycle_val,
@@ -717,6 +841,7 @@ def run_smart_fitting(
                         cand_metrics["angle_wass_mean"],
                         cand_metrics["dihedral_wass_mean"],
                         cand_score,
+                        f" | worst: {worst_str}" if worst_str else "",
                     )
 
                     if cand_score < best_score:

@@ -398,3 +398,72 @@ def test_run_smart_fitting_aborts_and_reverts_on_w1_spike(tmp_path: Path, monkey
     assert (rundir / "samples.xtc").read_bytes() == b"best_init"
     assert (wdir / "MOL.itp").read_text(encoding="utf-8") == "angle=100.0000\n"
     assert not (rundir / ".best_cg").exists()
+
+
+def test_per_term_scale_and_repeated_spike_escalation():
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_scale_test")
+    mod7 = _load_pipeline_module("7_fit_bonded.py", "pipeline_step7_esc_test")
+    rng = np.random.default_rng(21)
+
+    b_aa = rng.normal(0.30, 0.01, size=300)
+    b_cg = rng.normal(0.25, 0.01, size=300)
+    topo = SimpleNamespace(
+        bonds=[[0, 1, 1, 0.25, 5000.0, ""], [1, 2, 1, 0.25, 5000.0, ""]],
+        constraints=[],
+        angles=[],
+        dihedrals=[],
+    )
+    aa_ic = {(0, 1, "constraint"): b_aa, (1, 2, "constraint"): b_aa}
+    cg_ic = {(0, 1, "bond"): b_cg, (1, 2, "bond"): b_cg}
+    per_term_w1 = {"bond": {(0, 1): 0.15, (1, 2): 0.15}}
+    per_term_scale = {"bond": {(0, 1): 0.25, (1, 2): 1.0}}
+
+    mod6.update_bonds(topo, aa_ic, cg_ic, fit_params=mod6.FitParams(), per_term_w1=per_term_w1, per_term_scale=per_term_scale)
+    # Throttled bond (0,1) moves less than sibling (1,2)
+    assert 0.25 < topo.bonds[0][3] < topo.bonds[1][3]
+
+    # Repeated spike on dihedrals with coupled angles should:
+    # 1. Throttle the spiking dihedral term in controller.term_scales
+    # 2. Cap dihedral_smooth_sigma <= 1.5
+    # 3. Escalate to focus_group="angle" on the 2nd spike
+    ctrl = mod7.AdaptiveFitController(mod7.FitParams(), min_improve=0.002, alpha_min=0.02, initial_best=0.074)
+    start_m = {
+        "bond_wass_mean": 0.03,
+        "angle_wass_mean": 0.04,
+        "dihedral_wass_mean": 0.074,
+        "max_mean_w1": 0.074,
+        "per_term_w1": {
+            "bond": {(0, 1): 0.03},
+            "constraint": {},
+            "angle": {(0, 1, 2): 0.07},
+            "dihedral": {(0, 1, 2, 3): 0.07, (1, 2, 3, 4): 0.03},
+        },
+    }
+    spiked_m = {
+        "bond_wass_mean": 0.03,
+        "angle_wass_mean": 0.055,
+        "dihedral_wass_mean": 0.14,
+        "max_mean_w1": 0.14,
+        "per_term_w1": {
+            "bond": {(0, 1): 0.03},
+            "constraint": {},
+            "angle": {(0, 1, 2): 0.09},
+            "dihedral": {(0, 1, 2, 3): 0.22, (1, 2, 3, 4): 0.03},
+        },
+    }
+
+    improved1, diag1, act1 = ctrl.evaluate_cycle(start_m, [spiked_m], [{}], spiked=True)
+    assert not improved1
+    assert diag1 == "w1_spike"
+    assert act1 == "spike_damp_dihedral"
+    assert ctrl.term_scales["dihedral"][(0, 1, 2, 3)] == pytest.approx(0.5)
+    assert (1, 2, 3, 4) not in ctrl.term_scales["dihedral"]
+    assert ctrl.params.dihedral_smooth_sigma <= 1.5
+
+    improved2, diag2, act2 = ctrl.evaluate_cycle(start_m, [spiked_m], [{}], spiked=True)
+    assert not improved2
+    assert diag2 == "w1_spike_coupling"
+    assert act2 == "focus_angle"
+    assert ctrl.params.focus_group == "angle"
+    assert ctrl.term_scales["dihedral"][(0, 1, 2, 3)] == pytest.approx(0.25)
+    assert ctrl.params.dihedral_smooth_sigma <= 1.5

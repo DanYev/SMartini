@@ -229,6 +229,7 @@ def update_bonds(
     cg_internal: InternalCoords,
     fit_params: Optional[FitParams] = None,
     per_term_w1: Optional[dict[str, Any]] = None,
+    per_term_scale: Optional[dict[str, dict[Any, float]]] = None,
 ):
     """Update bonds and constraints by adjusting equilibrium values and force constants.
     
@@ -252,6 +253,8 @@ def update_bonds(
 
     bond_w1_map = (per_term_w1 or {}).get("bond", {})
     constraint_w1_map = (per_term_w1 or {}).get("constraint", {})
+    bond_scale_map = (per_term_scale or {}).get("bond", {})
+    constraint_scale_map = (per_term_scale or {}).get("constraint", {})
 
     # Bonds
     new_bonds = []
@@ -267,7 +270,7 @@ def update_bonds(
 
         if fit_params is not None:
             w1 = bond_w1_map.get((i, j))
-            g = term_gain(w1, fit_params)
+            g = term_gain(w1, fit_params) * float(bond_scale_map.get((i, j), 1.0))
             if g <= 0.0:
                 new_bonds.append(list(bond))
                 n_bonds_locked += 1
@@ -316,7 +319,7 @@ def update_bonds(
 
         if fit_params is not None:
             w1 = constraint_w1_map.get((i, j))
-            g = term_gain(w1, fit_params)
+            g = term_gain(w1, fit_params) * float(constraint_scale_map.get((i, j), 1.0))
             if g <= 0.0:
                 new_constraints.append(list(constraint))
                 n_constraints_locked += 1
@@ -351,6 +354,7 @@ def update_angles(
     cg_internal: InternalCoords,
     fit_params: Optional[FitParams] = None,
     per_term_w1: Optional[dict[str, Any]] = None,
+    per_term_scale: Optional[dict[str, dict[Any, float]]] = None,
 ):
     """Update angles by adjusting equilibrium values and force constants.
     
@@ -371,6 +375,7 @@ def update_angles(
     n_angles_updated = 0
     n_angles_locked = 0
     angle_w1_map = (per_term_w1 or {}).get("angle", {})
+    angle_scale_map = (per_term_scale or {}).get("angle", {})
     
     new_angles = []
     for angle in topo.angles:
@@ -384,7 +389,7 @@ def update_angles(
 
         if fit_params is not None:
             w1 = angle_w1_map.get((i, j, k))
-            g = term_gain(w1, fit_params)
+            g = term_gain(w1, fit_params) * float(angle_scale_map.get((i, j, k), 1.0))
             if g <= 0.0:
                 new_angles.append(list(angle))
                 n_angles_locked += 1
@@ -453,6 +458,7 @@ def update_dihedrals(
     cg_internal: InternalCoords,
     fit_params: Optional[FitParams] = None,
     per_term_w1: Optional[dict[str, Any]] = None,
+    per_term_scale: Optional[dict[str, dict[Any, float]]] = None,
 ):
     """Update dihedrals by refitting PMF corrections onto existing functional forms.
 
@@ -507,6 +513,7 @@ def update_dihedrals(
     kT = kB * CFG.temperature
     nbins = int(CFG.nbins)
     dihedral_w1_map = (per_term_w1 or {}).get("dihedral", {})
+    dihedral_scale_map = (per_term_scale or {}).get("dihedral", {})
     png_dir = Path(__file__).resolve().parent.parent / "tmp" / "png"
     png_dir.mkdir(parents=True, exist_ok=True)
 
@@ -776,7 +783,7 @@ def update_dihedrals(
         gain: Optional[float] = None
         if fit_params is not None:
             w1 = dihedral_w1_map.get((i, j, k, l))
-            gain = term_gain(w1, fit_params)
+            gain = term_gain(w1, fit_params) * float(dihedral_scale_map.get((i, j, k, l), 1.0))
             if gain <= 0.0:
                 new_dihedrals.extend([list(t) for t in terms])
                 n_dihedrals_locked += 1
@@ -807,6 +814,7 @@ def update_topology_from_cg_vs_aa(
     output_itp,
     fit_params: Optional[FitParams] = None,
     per_term_w1: Optional[dict[str, Any]] = None,
+    per_term_scale: Optional[dict[str, dict[Any, float]]] = None,
 ):
     """Refine a CG topology by iteratively updating bonded terms from AA-vs-CG mismatch.
 
@@ -829,13 +837,13 @@ def update_topology_from_cg_vs_aa(
     updated = copy.deepcopy(topo)
 
     n_bonds_updated, n_constraints_updated = update_bonds(
-        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1
+        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1, per_term_scale=per_term_scale
     )
     n_angles_updated, n_angles_removed = update_angles(
-        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1
+        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1, per_term_scale=per_term_scale
     )
     n_dihedrals_updated, n_dihedrals_removed = update_dihedrals(
-        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1
+        updated, aa_internal, cg_internal, fit_params=fit_params, per_term_w1=per_term_w1, per_term_scale=per_term_scale
     )
 
     logger.info(
