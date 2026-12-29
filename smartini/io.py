@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -96,3 +96,50 @@ def ensure_ligand_sdf(
     return generate_sdf_from_smiles(
         smiles, sdf_path, molname=molname, random_seed=random_seed
     )
+
+
+def assign_ligand_partial_charges(
+    mol: Any,
+    methods: tuple[str, ...] = (
+        "openff-gnn-am1bcc-0.1.0-rc.3.pt",
+        "am1bcc",
+        "gasteiger",
+    ),
+) -> str:
+    """Assign partial charges to an OpenFF Molecule, trying methods in order.
+
+    Prefers NAGL GNN-AM1BCC (``openff-gnn-am1bcc-0.1.0-rc.3.pt``), falls back
+    to AmberTools ``am1bcc``, and finally ``gasteiger`` (with a warning).
+
+    Returns the name of the charge method that succeeded.
+    """
+    last_exc: Exception | None = None
+    for method in methods:
+        try:
+            mol.assign_partial_charges(method)
+        except Exception as exc:
+            last_exc = exc
+            logger.warning(
+                "Partial charge method '%s' failed (%s); trying next method.",
+                method,
+                exc,
+            )
+            continue
+
+        net_charge = sum(float(q.m) for q in mol.partial_charges)
+        if method == "gasteiger":
+            logger.warning(
+                "Assigned partial charges using fallback method '%s' (net charge: %+.3f).",
+                method,
+                net_charge,
+            )
+        else:
+            logger.info(
+                "Assigned partial charges using '%s' (net charge: %+.3f).",
+                method,
+                net_charge,
+            )
+        return method
+
+    assert last_exc is not None
+    raise last_exc

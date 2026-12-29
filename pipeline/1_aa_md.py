@@ -37,7 +37,7 @@ from openmmforcefields.generators import SMIRNOFFTemplateGenerator
 
 import smartini
 from smartini.config import CFG
-from smartini.io import ensure_ligand_sdf
+from smartini.io import assign_ligand_partial_charges, ensure_ligand_sdf
 
 logger = logging.getLogger(__name__)
 smartini.setup_logging(level=logging.INFO)
@@ -83,7 +83,7 @@ def process_to_ff() -> None:
 
     loaded = Molecule.from_file(str(input_file), allow_undefined_stereo=True)
     ligand = loaded[0] if isinstance(loaded, list) else loaded
-    ligand.assign_partial_charges("gasteiger")
+    assign_ligand_partial_charges(ligand)
     openff_version = "openff-2.2.1"
     smirnoff = SMIRNOFFTemplateGenerator(molecules=[ligand], forcefield=openff_version)
     forcefield = app.ForceField("amber14-all.xml", "amber14/tip3pfb.xml")
