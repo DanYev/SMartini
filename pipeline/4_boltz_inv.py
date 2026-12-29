@@ -616,7 +616,7 @@ def boltzmann_invert_dihedrals(topo,
                 theta_2 = np.radians(90.0 if a2 is None else a2)
                 scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
                 kphi /= scale
-            if n_shared > 1:
+            if n_shared > 1 and CFG.scale_by_sin3_for_type11:
                 kphi /= float(n_shared)
             kphi = float(np.clip(kphi, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])

@@ -667,7 +667,7 @@ def update_dihedrals(
             alpha = max(alpha, 0.0)
         else:
             alpha = CFG.alpha_max
-        if n_shared > 1:
+        if n_shared > 1 and CFG.scale_by_sin3_for_type11:
             alpha /= float(n_shared)
         pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
         pmf -= np.min(pmf)

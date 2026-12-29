@@ -588,3 +588,25 @@ def test_shared_central_bond_dihedral_scaling(monkeypatch):
     delta_shared = u_shared[1] - u_shared[0]
     assert delta_single > 0.0
     assert delta_shared == pytest.approx(delta_single / 4.0, rel=1e-2)
+
+    # 3. Type-11 CBT dihedrals are NOT divided by n_shared when scale_by_sin3_for_type11=False
+    monkeypatch.setattr(CFG, "scale_by_sin3_for_type11", False)
+    monkeypatch.setattr(CFG, "use_type11_for_linear", True)
+    topo_cbt = SimpleNamespace(
+        bonds=[],
+        constraints=[],
+        angles=[
+            [0, 1, 2, 1, 170.0, 100.0, ""],
+            [5, 1, 2, 1, 170.0, 100.0, ""],
+            [1, 2, 3, 1, 110.0, 100.0, ""],
+            [1, 2, 4, 1, 110.0, 100.0, ""],
+        ],
+        dihedrals=[[i, j, k, l, 11, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, ""] for i, j, k, l in quartets],
+    )
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", False)
+    cbt_unscaled, _ = mod4.boltzmann_invert_dihedrals(topo_cbt, ic_aa)
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", True)
+    cbt_scaled, _ = mod4.boltzmann_invert_dihedrals(topo_cbt, ic_aa)
+    for row_u, row_s in zip(cbt_unscaled.dihedrals, cbt_scaled.dihedrals):
+        assert row_u[4] == 11 and row_s[4] == 11
+        assert row_s[5] == pytest.approx(row_u[5], rel=1e-6)
