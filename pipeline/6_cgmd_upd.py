@@ -514,27 +514,6 @@ def update_dihedrals(
     nbins = int(CFG.nbins)
     dihedral_w1_map = (per_term_w1 or {}).get("dihedral", {})
     dihedral_scale_map = (per_term_scale or {}).get("dihedral", {})
-    png_dir = Path(__file__).resolve().parent.parent / "tmp" / "png"
-    png_dir.mkdir(parents=True, exist_ok=True)
-
-    def _save_pmf_plot(phi_grid, pmf, u_initial, u_updated, title: str, filename: str):
-        """Save PMF/initial/updated potential overlay for one torsion key."""
-        fig, ax = plt.subplots(figsize=(6.0, 4.0))
-        pmf_plot = np.asarray(pmf, dtype=float) - float(np.min(pmf))
-        u0_plot = np.asarray(u_initial, dtype=float) - float(np.min(u_initial))
-        u1_plot = np.asarray(u_updated, dtype=float) - float(np.min(u_updated))
-
-        ax.plot(phi_grid, pmf_plot, lw=1.8, label="PMF")
-        ax.plot(phi_grid, u0_plot, lw=1.5, ls="--", label="Initial potential")
-        ax.plot(phi_grid, u1_plot, lw=1.5, ls="-.", label="Updated potential")
-        ax.set_xlabel("Dihedral (deg)")
-        ax.set_ylabel("PMF (kJ/mol)")
-        ax.set_title(title)
-        ax.legend(frameon=False)
-        ax.grid(alpha=0.25)
-        fig.tight_layout()
-        fig.savefig(png_dir / filename, dpi=180)
-        plt.close(fig)
 
     def _update_type9_terms(i, j, k, l, aa_vals, cg_vals, terms, gain: Optional[float] = None):
         """Refit a type-9 torsion key from AA/CG mismatch on a fixed dihedral grid.
@@ -565,21 +544,18 @@ def update_dihedrals(
         aa_vals = np.asarray(aa_vals, dtype=float)
         cg_vals = np.asarray(cg_vals, dtype=float)
         shift_aa = float(circular_mean(aa_vals))
-        shift_cg = float(circular_mean(cg_vals))
 
-        # Canonical absolute grid for potential summation/extraction.
-        phi_centers = np.linspace(-180.0, 180.0, nbins, endpoint=False)
+        # Use true histogram bin centers so potential evaluation aligns with histogram bins.
+        bins = np.linspace(-180.0, 180.0, nbins + 1)
+        phi_centers = 0.5 * (bins[:-1] + bins[1:])
 
         aa_centered = wrap_to_180(aa_vals - shift_aa)
         cg_centered = wrap_to_180(cg_vals - shift_aa)
 
         phi_from_potential = wrap_to_180(phi_centers + shift_aa)
         U_expected_from_potential = _eval_type9_potential(terms, phi_from_potential)
-        pot_density = np.exp(-U_expected_from_potential / kT)
-        pot_density = np.clip(pot_density, CFG.min_prob, None)
-        pot_density /= np.sum(pot_density)
+        pmf_pot = U_expected_from_potential - float(np.min(U_expected_from_potential))
 
-        bins = np.linspace(-180.0, 180.0, nbins + 1)
         aa_density, _ = np.histogram(aa_centered, bins=bins, density=True)
         if fit_params is not None and fit_params.dihedral_smooth_sigma > 0.0:
             aa_density = _circular_gaussian_smooth(aa_density, fit_params.dihedral_smooth_sigma)
@@ -612,41 +588,29 @@ def update_dihedrals(
         else:
             alpha = float(CFG.alpha_max) if len(terms) == 1 else min(float(CFG.alpha_max), 0.15)
             alpha = max(alpha, float(CFG.alpha_min))
-        pmf_aa = -alpha * kT * np.log(aa_density)
-        pmf_cg = -alpha * kT * np.log(cg_density)
-        pmf_pot = -kT * np.log(pot_density)
-        pmf = pmf_aa - pmf_cg + pmf_pot
+        pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
 
         harmonics = sorted({int(t[7]) for t in terms})
-        density_power = 1.0 if len(harmonics) == 1 else 0.0
-        density = np.sqrt(aa_density * cg_density)
-        weights_aa = np.pow(aa_density, density_power)
-        weights_cg = np.pow(aa_density, density_power)
+        # Weight both AA wells and spurious CG-only peaks while suppressing mutually empty tail bins.
+        weights_aa = np.power(np.maximum(aa_density, cg_density), 0.25)
 
         comment = ""
         if terms and len(terms[0]) >= 9:
             comment = terms[0][8]
 
-        # Fit each PMF component separately, sum the resulting fitted
-        # potentials, then extract a final consolidated set of type-9 terms.
-        summed_fitted_potential = np.zeros_like(phi_centers, dtype=float)
-        component_specs = (
-            (pmf, shift_aa, weights_aa),
+        component_fit = _fit_type9_to_target(
+            pmf,
+            shift=shift_aa,
+            harmonics=harmonics,
+            weights=weights_aa,
+            phi_grid=phi_centers,
         )
         component_terms: list[list[Any]] = []
-        for pmf_component, shift_component, weights_component in component_specs:
-            component_fit = _fit_type9_to_target(
-                pmf_component,
-                shift=shift_component,
-                harmonics=harmonics,
-                weights=weights_component,
-                phi_grid=phi_centers,
+        for mult, k_term_single, phi0_single in component_fit:
+            k_clipped = float(np.clip(k_term_single, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
+            component_terms.append(
+                [i, j, k, l, 9, float(phi0_single), k_clipped, int(mult), comment]
             )
-            component_terms = []
-            for mult, k_term_single, phi0_single in component_fit:
-                component_terms.append(
-                    [i, j, k, l, 9, float(phi0_single), float(k_term_single), int(mult), comment]
-                )
         return component_terms
 
     def _update_type11_terms(terms, aa_vals, cg_vals, gain: Optional[float] = None):
@@ -677,30 +641,19 @@ def update_dihedrals(
 
         aa_vals = np.asarray(aa_vals, dtype=float)
         cg_vals = np.asarray(cg_vals, dtype=float)
-        phi_grid = np.linspace(-180.0, 180.0, nbins, endpoint=False)
+        bins = np.linspace(-180.0, 180.0, nbins + 1)
+        phi_grid = 0.5 * (bins[:-1] + bins[1:])
 
         U_expected = _eval_type11_potential(terms[0], phi_grid)
-        pot_density = np.exp(-U_expected / kT)
-        pot_density = np.clip(pot_density, CFG.min_prob, None)
-        pot_density /= np.sum(pot_density)
+        pmf_pot = U_expected - float(np.min(U_expected))
 
-        aa_hist, _ = np.histogram(
-            wrap_to_180(aa_vals),
-            bins=nbins,
-            range=(-180.0, 180.0),
-            density=True,
-        )
+        aa_hist, _ = np.histogram(wrap_to_180(aa_vals), bins=bins, density=True)
         if fit_params is not None and fit_params.dihedral_smooth_sigma > 0.0:
             aa_hist = _circular_gaussian_smooth(aa_hist, fit_params.dihedral_smooth_sigma)
         aa_density = np.clip(aa_hist, CFG.min_prob, None)
         aa_density /= np.sum(aa_density)
 
-        cg_density, _ = np.histogram(
-            wrap_to_180(cg_vals),
-            bins=nbins,
-            range=(-180.0, 180.0),
-            density=True,
-        )
+        cg_density, _ = np.histogram(wrap_to_180(cg_vals), bins=bins, density=True)
         if fit_params is not None and fit_params.dihedral_smooth_sigma > 0.0:
             cg_density = _circular_gaussian_smooth(cg_density, fit_params.dihedral_smooth_sigma)
         cg_density = np.clip(cg_density, CFG.min_prob, None)
@@ -712,9 +665,9 @@ def update_dihedrals(
             alpha = max(alpha, 0.0)
         else:
             alpha = CFG.alpha_max
-        pmf = -kT * (alpha * (np.log(aa_density) - np.log(cg_density)) + np.log(pot_density))
+        pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
         pmf -= np.min(pmf)
-        weights = np.pow(aa_density, 0.20)
+        weights = np.power(np.maximum(aa_density, cg_density), 0.25)
         i, j, k, l = (int(terms[0][0]), int(terms[0][1]), int(terms[0][2]), int(terms[0][3]))
         k_phi_new, a_new = _fit_type11_to_target(
             pmf,
@@ -729,39 +682,10 @@ def update_dihedrals(
             sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
             scale_cbt = max(float((sin_ijk ** 3) * (sin_jkl ** 3)), 0.1)
             k_phi_new = float(k_phi_new / scale_cbt)
-            k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
-
-        base = list(terms[0])
-        base[5] = k_phi_new
-        for n in range(5):
-            base[6 + n] = float(a_new[n])
-
-        U_updated = _eval_type11_potential(base, phi_grid)
-        _save_pmf_plot(
-            phi_grid,
-            pmf,
-            u_initial=U_expected,
-            u_updated=U_updated,
-            title=f"PMF type11 ({i},{j},{k},{l})",
-            filename=f"pmf_type11_{i}_{j}_{k}_{l}.png",
-        )
-        return [base]
-
-        base = list(terms[0])
-        k_phi_0 = float(base[5])
-        a0 = np.asarray([float(base[6 + n]) for n in range(5)], dtype=float)
-        c0 = k_phi_0 * a0
-        c_delta = k_phi_delta * np.asarray(a_delta, dtype=float)
-        c_new = c0 + c_delta
-
-        k_phi_new = float(np.max(np.abs(c_new)))
-        if k_phi_new < 1e-12:
-            k_phi_new = float(CFG.dihedral_k_lower)
-            a_new = np.zeros(5, dtype=float)
-        else:
-            a_new = c_new / k_phi_new
 
         k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
+
+        base = list(terms[0])
         base[5] = k_phi_new
         for n in range(5):
             base[6 + n] = float(a_new[n])

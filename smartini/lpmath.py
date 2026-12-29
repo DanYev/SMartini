@@ -139,7 +139,15 @@ def read_cog_trajectory(in_pdb, in_xtc, mapping, start=0, stop=-2, step=1, selec
     return cg_trajectory
 
 
-def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 5000, step: int = 1, selection: str = "all"):
+def read_cg_trajectory(
+    in_pdb,
+    in_xtc,
+    start: int = 0,
+    stop: Optional[int] = 5000,
+    step: int = 1,
+    selection: str = "all",
+    max_frames: Optional[int] = 1000,
+):
     """Read CG trajectory and return positions in nm.
 
     Parameters
@@ -152,9 +160,15 @@ def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 500
         Starting frame index (default: 0)
     stop : int, optional
         Stopping frame index (default: 5000)
+    step : int, optional
+        Minimum frame stride (default: 1)
     selection : str, optional
         MDAnalysis selection string (default: "all")
         Examples: "all", "name BB", "resname LIG", "protein", etc.
+    max_frames : int or None, optional
+        If set (> 0) and the selected frame range exceeds ``max_frames``,
+        automatically increase the stride so at most ~``max_frames`` evenly
+        spaced frames are loaded (default: 1000).
 
     Returns
     -------
@@ -168,10 +182,15 @@ def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 500
     atom_group = u.select_atoms(selection)
     n_beads = len(atom_group)
     logger.info("Selected %s atoms with selection '%s'", n_beads, selection)
+
+    n_avail = len(range(*slice(start, stop, 1).indices(len(u.trajectory))))
+    eff_step = max(1, int(step))
+    if max_frames is not None and int(max_frames) > 0 and n_avail > int(max_frames):
+        eff_step = max(eff_step, int(np.ceil(n_avail / int(max_frames))))
     
     # Read frames into list first to avoid zeros from frame mismatch
     frames = []
-    for ts in u.trajectory[start:stop:step]:
+    for ts in u.trajectory[start:stop:eff_step]:
         frames.append(atom_group.positions / 10.0)
     
     # Convert list to numpy array
@@ -179,7 +198,10 @@ def read_cg_trajectory(in_pdb, in_xtc, start: int = 0, stop: Optional[int] = 500
     n_frames = len(frames)
     cg_trajectory = np.ascontiguousarray(cg_trajectory, dtype=np.float64)
     
-    logger.info("Loaded CG trajectory: %s frames, %s beads", n_frames, n_beads)
+    if eff_step > 1:
+        logger.info("Loaded CG trajectory: %s frames, %s beads (step=%s)", n_frames, n_beads, eff_step)
+    else:
+        logger.info("Loaded CG trajectory: %s frames, %s beads", n_frames, n_beads)
     return cg_trajectory
 
 ################################################################################
@@ -922,9 +944,9 @@ def fit_type9_dihedral(
     shift = float(circular_mean(values))
     values = wrap_to_180(values - shift)
 
-    # Always fit/evaluate on a fixed dihedral grid.
-    # endpoint=False avoids duplicating -180 and +180 (same angle).
-    phi_centers = np.linspace(-180.0, 180.0, nbins, endpoint=False)
+    # Always fit/evaluate on histogram bin centers (consistent with fit_type11_dihedral).
+    phi_edges = np.linspace(-180.0, 180.0, nbins + 1)
+    phi_centers = 0.5 * (phi_edges[:-1] + phi_edges[1:])
     phi_rad = np.deg2rad(phi_centers)
 
     # Fit GMM with BIC selection (using module-level function)
@@ -932,7 +954,7 @@ def fit_type9_dihedral(
     best_means = best_gmm[1] if best_gmm is not None else None
     
     # Fit free energy from histogram density
-    density = np.histogram(values, bins=np.linspace(-180.0, 180.0, nbins + 1), density=True)[0]
+    density = np.histogram(values, bins=phi_edges, density=True)[0]
     density = np.clip(density, min_prob, None)
     pmf = -kT * np.log(density)
 

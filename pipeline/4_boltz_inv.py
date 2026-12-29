@@ -599,10 +599,12 @@ def boltzmann_invert_dihedrals(topo,
                 nbins=CFG.nbins,
                 min_prob=CFG.min_prob,
             )
-            theta_1 = np.radians(90.0 if a1 is None else a1)
-            theta_2 = np.radians(90.0 if a2 is None else a2)
-            scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
-            kphi /= scale
+            if CFG.scale_by_sin3_for_type11:
+                theta_1 = np.radians(90.0 if a1 is None else a1)
+                theta_2 = np.radians(90.0 if a2 is None else a2)
+                scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
+                kphi /= scale
+            kphi = float(np.clip(kphi, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
             fit_cache["dihedrals"][(i, j, k, l, "dihedral")] = {"density": list(map(float, density))}
             continue

@@ -467,3 +467,48 @@ def test_per_term_scale_and_repeated_spike_escalation():
     assert ctrl.params.focus_group == "angle"
     assert ctrl.term_scales["dihedral"][(0, 1, 2, 3)] == pytest.approx(0.25)
     assert ctrl.params.dihedral_smooth_sigma <= 1.5
+
+
+def test_dihedral_update_preserves_stiff_potential_and_fixes_weights():
+    from smartini.lpmath import _eval_type9_potential, _eval_type11_potential, wrap_to_180
+
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_bugfix_test")
+    rng = np.random.default_rng(31)
+
+    # 1. Stiff type-9 (k=150) with identical AA & CG samples must NOT be erased by exp/clip/log
+    samples_0 = rng.normal(0.0, 15.0, size=2000)
+    topo9 = SimpleNamespace(
+        dihedrals=[[0, 1, 2, 3, 9, 180.0, 150.0, 1, ""]],
+    )
+    aa9 = {(0, 1, 2, 3, "dihedral"): samples_0}
+    cg9 = {(0, 1, 2, 3, "dihedral"): samples_0}
+    mod6.update_dihedrals(topo9, aa9, cg9)
+    assert topo9.dihedrals[0][6] > 120.0
+    # Half-bin fix: symmetric around 0 deg keeps phase close to +/-180 deg (no 1.5 deg drift)
+    assert abs(wrap_to_180(topo9.dihedrals[0][5] - 180.0)) < 1.0
+
+    # 2. Stiff type-11 (k_phi=250, large positive a0 offset) must NOT underflow to uniform
+    phi_grid = np.linspace(-180.0, 180.0, 120, endpoint=False)
+    orig11 = [0, 1, 2, 3, 11, 250.0, 0.8, -0.4, 0.0, 0.0, 0.0, ""]
+    u11_orig = _eval_type11_potential(orig11, phi_grid)
+    topo11 = SimpleNamespace(dihedrals=[list(orig11)])
+    mod6.update_dihedrals(topo11, aa9, cg9)
+    u11_new = _eval_type11_potential(topo11.dihedrals[0], phi_grid)
+    assert np.ptp(u11_new) > 0.7 * np.ptp(u11_orig)
+
+    # 3. Spurious CG peak at 180 deg (AA at 0 deg) must raise potential at 180 relative to 0
+    cg_wrong = rng.normal(180.0, 15.0, size=2000)
+    topo_spurious = SimpleNamespace(dihedrals=[[0, 1, 2, 3, 9, 0.0, 0.0, 1, ""]])
+    mod6.update_dihedrals(
+        topo_spurious,
+        {(0, 1, 2, 3, "dihedral"): samples_0},
+        {(0, 1, 2, 3, "dihedral"): cg_wrong},
+    )
+    u_sp = _eval_type9_potential(topo_spurious.dihedrals, np.array([0.0, 180.0]))
+    assert u_sp[1] > u_sp[0] + 1.0
+
+    # 4. Type-11 k_phi must be clipped to dihedral_k_upper even when scale_by_sin3_for_type11=False
+    orig_huge = [0, 1, 2, 3, 11, 5000.0, 0.8, -0.4, 0.0, 0.0, 0.0, ""]
+    topo_huge = SimpleNamespace(dihedrals=[list(orig_huge)])
+    mod6.update_dihedrals(topo_huge, aa9, cg9)
+    assert topo_huge.dihedrals[0][5] <= mod6.CFG.dihedral_k_upper
