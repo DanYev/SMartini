@@ -853,14 +853,15 @@ def is_gnn_enabled(model_spec: Optional[str | Path]) -> bool:
 
 
 def list_available_models() -> list[dict[str, Any]]:
-    """Discover trained bead-optimizer GNN checkpoints in ``smartini/gnn_models/`` and ``cgmd_params/``."""
+    """Discover trained bead-optimizer GNN checkpoints in ``smartini/gnn_models/``, ``training/gnn_models/``, and ``cgmd_params/``."""
     pkg_dir = Path(__file__).resolve().parent
+    repo_root = pkg_dir.parent
     candidates: list[tuple[str, Path]] = []
 
-    models_dir = pkg_dir / "gnn_models"
-    if models_dir.is_dir():
-        for ckpt in sorted(models_dir.glob("*/best_model.pt")):
-            candidates.append((ckpt.parent.name, ckpt.resolve()))
+    for models_dir in (pkg_dir / "gnn_models", repo_root / "training" / "gnn_models"):
+        if models_dir.is_dir():
+            for ckpt in sorted(models_dir.glob("*/best_model.pt")):
+                candidates.append((ckpt.parent.name, ckpt.resolve()))
 
     params_dir = pkg_dir / "cgmd_params"
     if params_dir.is_dir():
@@ -900,7 +901,8 @@ def resolve_model_path(model_path: str | Path) -> Path:
       1. Exact file path (absolute, repo-root-relative, or CWD-relative)
       2. Directory containing ``best_model.pt`` (e.g. ``smartini/gnn_models/delta_s4``)
       3. Named model ``smartini/gnn_models/<name>/best_model.pt``
-      4. Bundled ``smartini/cgmd_params/<name>`` (or ``<name>.pt`` / ``<name>/best_model.pt``)
+      4. Named model ``training/gnn_models/<name>/best_model.pt``
+      5. Bundled ``smartini/cgmd_params/<name>`` (or ``<name>.pt`` / ``<name>/best_model.pt``)
     """
     p = Path(model_path)
     repo_root = Path(__file__).resolve().parent.parent
@@ -924,6 +926,7 @@ def resolve_model_path(model_path: str | Path) -> Path:
         repo_root / p,
         p,
         pkg_dir / "gnn_models" / p,
+        repo_root / "training" / "gnn_models" / p,
         params_dir / p,
         params_dir / f"{p}.pt",
     ):
