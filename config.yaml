@@ -91,6 +91,7 @@ ill_defined_angle_cutoff: 160.0     # Will use type 11 dihedrals if one of the b
 type9_max_n: 6                      # Max number of harmonics for type 9 dihedrals
 use_type11_for_linear: true         # Whether to use type 11 dihedrals for linear angles
 scale_by_sin3_for_type11: false     # Keep false: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
+scale_shared_dihedrals: true      # Divide initial dihedral k and IBI alpha by number of torsions sharing central bond (j,k)
 # Histograms
 nbins: 120
 min_prob: 1.0e-12

@@ -515,7 +515,7 @@ def update_dihedrals(
     dihedral_w1_map = (per_term_w1 or {}).get("dihedral", {})
     dihedral_scale_map = (per_term_scale or {}).get("dihedral", {})
 
-    def _update_type9_terms(i, j, k, l, aa_vals, cg_vals, terms, gain: Optional[float] = None):
+    def _update_type9_terms(i, j, k, l, aa_vals, cg_vals, terms, gain: Optional[float] = None, n_shared: int = 1):
         """Refit a type-9 torsion key from AA/CG mismatch on a fixed dihedral grid.
 
         Parameters
@@ -588,6 +588,8 @@ def update_dihedrals(
         else:
             alpha = float(CFG.alpha_max) if len(terms) == 1 else min(float(CFG.alpha_max), 0.15)
             alpha = max(alpha, float(CFG.alpha_min))
+        if n_shared > 1:
+            alpha /= float(n_shared)
         pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
 
         harmonics = sorted({int(t[7]) for t in terms})
@@ -613,7 +615,7 @@ def update_dihedrals(
             )
         return component_terms
 
-    def _update_type11_terms(terms, aa_vals, cg_vals, gain: Optional[float] = None):
+    def _update_type11_terms(terms, aa_vals, cg_vals, gain: Optional[float] = None, n_shared: int = 1):
         """Refit a type-11 (CBT) torsion key from AA/CG dihedral distributions.
 
         Parameters
@@ -665,6 +667,8 @@ def update_dihedrals(
             alpha = max(alpha, 0.0)
         else:
             alpha = CFG.alpha_max
+        if n_shared > 1:
+            alpha /= float(n_shared)
         pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
         pmf -= np.min(pmf)
         weights = np.power(np.maximum(aa_density, cg_density), 0.25)
@@ -700,9 +704,15 @@ def update_dihedrals(
         key = (int(dihedral[0]), int(dihedral[1]), int(dihedral[2]), int(dihedral[3]))
         dihedrals_by_key.setdefault(key, []).append(dihedral)
 
+    central_bond_counts: dict[tuple[int, int], int] = {}
+    for _i, _j, _k, _l in dihedrals_by_key:
+        jk = (_j, _k) if _j < _k else (_k, _j)
+        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+
     for (i, j, k, l), terms in dihedrals_by_key.items():
         aa_vals = aa_internal.get((i, j, k, l, "dihedral"))
         cg_vals = cg_internal.get((i, j, k, l, "dihedral"))
+        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
 
         gain: Optional[float] = None
         if fit_params is not None:
@@ -715,11 +725,11 @@ def update_dihedrals(
 
         funct = int(terms[0][4])
         if funct == 9:
-            updated_terms = _update_type9_terms(i, j, k, l, aa_vals, cg_vals, terms, gain=gain)
+            updated_terms = _update_type9_terms(i, j, k, l, aa_vals, cg_vals, terms, gain=gain, n_shared=n_shared)
             new_dihedrals.extend(updated_terms)
             n_dihedrals_updated += 1
         elif funct == 11:
-            updated_terms = _update_type11_terms(terms, aa_vals, cg_vals, gain=gain)
+            updated_terms = _update_type11_terms(terms, aa_vals, cg_vals, gain=gain, n_shared=n_shared)
             new_dihedrals.extend(updated_terms)
             n_dihedrals_updated += 1
         else:

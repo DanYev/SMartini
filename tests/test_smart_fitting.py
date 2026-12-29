@@ -468,6 +468,24 @@ def test_per_term_scale_and_repeated_spike_escalation():
     assert ctrl.term_scales["dihedral"][(0, 1, 2, 3)] == pytest.approx(0.25)
     assert ctrl.params.dihedral_smooth_sigma <= 1.5
 
+    # Unimproved focused cycle must clear focus_group back to None
+    worsened_m = {
+        "bond_wass_mean": 0.04,
+        "angle_wass_mean": 0.04,
+        "dihedral_wass_mean": 0.14,
+        "max_mean_w1": 0.14,
+        "per_term_w1": {
+            "bond": {(0, 1): 0.04},
+            "angle": {(0, 1, 2): 0.04},
+            "dihedral": {(0, 1, 2, 3): 0.14, (1, 2, 3, 4): 0.03},
+        },
+    }
+    improved3, diag3, act3 = ctrl.evaluate_cycle(start_m, [worsened_m], [{}], spiked=False)
+    assert not improved3
+    assert diag3 == "oscillation"
+    assert act3 == "damp"
+    assert ctrl.params.focus_group is None
+
 
 def test_dihedral_update_preserves_stiff_potential_and_fixes_weights():
     from smartini.lpmath import _eval_type9_potential, _eval_type11_potential, wrap_to_180
@@ -512,3 +530,61 @@ def test_dihedral_update_preserves_stiff_potential_and_fixes_weights():
     topo_huge = SimpleNamespace(dihedrals=[list(orig_huge)])
     mod6.update_dihedrals(topo_huge, aa9, cg9)
     assert topo_huge.dihedrals[0][5] <= mod6.CFG.dihedral_k_upper
+
+
+def test_shared_central_bond_dihedral_scaling(monkeypatch):
+    from smartini.config import CFG
+    from smartini.lpmath import _eval_type9_potential
+
+    mod4 = _load_pipeline_module("4_boltz_inv.py", "pipeline_step4_shared_dih_test")
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_shared_dih_test")
+    rng = np.random.default_rng(7)
+    samples_aa = rng.normal(0.0, 20.0, size=2000)
+    samples_cg = rng.normal(180.0, 20.0, size=2000)
+
+    # 4 dihedrals sharing central bond (1, 2) (one reversed as (2, 1))
+    quartets = [
+        (0, 1, 2, 3),
+        (0, 1, 2, 4),
+        (5, 1, 2, 3),
+        (4, 2, 1, 5),
+    ]
+    base_topo = SimpleNamespace(
+        bonds=[],
+        constraints=[],
+        angles=[
+            [0, 1, 2, 10, 110.0, 100.0, ""],
+            [5, 1, 2, 10, 110.0, 100.0, ""],
+            [1, 2, 3, 10, 110.0, 100.0, ""],
+            [1, 2, 4, 10, 110.0, 100.0, ""],
+        ],
+        dihedrals=[[i, j, k, l, 9, 0.0, 10.0, 1, ""] for i, j, k, l in quartets],
+    )
+    ic_aa = {(i, j, k, l, "dihedral"): samples_aa for i, j, k, l in quartets}
+    ic_cg = {(i, j, k, l, "dihedral"): samples_cg for i, j, k, l in quartets}
+
+    # 1. Boltzmann inversion scales k by 1/4 when scale_shared_dihedrals=True
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", False)
+    topo_unscaled, _ = mod4.boltzmann_invert_dihedrals(base_topo, ic_aa)
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", True)
+    topo_scaled, _ = mod4.boltzmann_invert_dihedrals(base_topo, ic_aa)
+
+    assert len(topo_unscaled.dihedrals) == len(topo_scaled.dihedrals)
+    for row_u, row_s in zip(topo_unscaled.dihedrals, topo_scaled.dihedrals):
+        assert row_s[6] == pytest.approx(row_u[6] / 4.0, rel=1e-6)
+
+    # 2. update_dihedrals scales PMF step alpha by 1/4 for shared central bonds
+    topo_single = SimpleNamespace(dihedrals=[[0, 1, 2, 3, 9, 0.0, 0.0, 1, ""]])
+    topo_shared = SimpleNamespace(dihedrals=[[i, j, k, l, 9, 0.0, 0.0, 1, ""] for i, j, k, l in quartets])
+
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", True)
+    mod6.update_dihedrals(topo_single, ic_aa, ic_cg)
+    mod6.update_dihedrals(topo_shared, ic_aa, ic_cg)
+
+    u_single = _eval_type9_potential(topo_single.dihedrals, np.array([0.0, 180.0]))
+    shared_first = [t for t in topo_shared.dihedrals if (t[0], t[1], t[2], t[3]) == (0, 1, 2, 3)]
+    u_shared = _eval_type9_potential(shared_first, np.array([0.0, 180.0]))
+    delta_single = u_single[1] - u_single[0]
+    delta_shared = u_shared[1] - u_shared[0]
+    assert delta_single > 0.0
+    assert delta_shared == pytest.approx(delta_single / 4.0, rel=1e-2)

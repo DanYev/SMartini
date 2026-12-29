@@ -410,8 +410,14 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
+    central_bond_counts: dict[tuple[int, int], int] = {}
+    for _i, _j, _k, _l in dihedrals_by_key:
+        jk = (_j, _k) if _j < _k else (_k, _j)
+        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
+        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
         dih_type = existing_terms[0][4] 
         if dih_type == 9:  
             new_dihedrals.extend(existing_terms)
@@ -542,8 +548,14 @@ def boltzmann_invert_dihedrals(topo,
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
+    central_bond_counts: dict[tuple[int, int], int] = {}
+    for _i, _j, _k, _l in dihedrals_by_key:
+        jk = (_j, _k) if _j < _k else (_k, _j)
+        central_bond_counts[jk] = central_bond_counts.get(jk, 0) + 1
+
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
+        n_shared = central_bond_counts[(j, k) if j < k else (k, j)] if CFG.scale_shared_dihedrals else 1
         data = internal_coords.get((i, j, k, l, "dihedral"))
 
         if data is None:
@@ -604,6 +616,8 @@ def boltzmann_invert_dihedrals(topo,
                 theta_2 = np.radians(90.0 if a2 is None else a2)
                 scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
                 kphi /= scale
+            if n_shared > 1:
+                kphi /= float(n_shared)
             kphi = float(np.clip(kphi, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
             fit_cache["dihedrals"][(i, j, k, l, "dihedral")] = {"density": list(map(float, density))}
@@ -619,8 +633,10 @@ def boltzmann_invert_dihedrals(topo,
         )
 
         for mult, k_term, phi0 in fit_terms9:
+            k_scaled = float(k_term) / float(n_shared) if n_shared > 1 else float(k_term)
+            k_scaled = float(np.clip(k_scaled, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append(
-                [i, j, k, l, 9, float(phi0), float(k_term), int(mult), comment]
+                [i, j, k, l, 9, float(phi0), k_scaled, int(mult), comment]
             )
         density_out = density9
         fit_cache["dihedrals"][(i, j, k, l, "dihedral")] = {"density": list(map(float, density_out))}

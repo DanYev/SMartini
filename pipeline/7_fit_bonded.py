@@ -464,6 +464,7 @@ class AdaptiveFitController:
         focus_action = f"focus_{worst}"
 
         if oscillating and self.damp_count_on_best < 2:
+            self.params.focus_group = None
             self._set_alpha(worst, self._get_alpha(worst) * 0.5)
             self._scale_k_damp(worst, 0.65)
             if worst == "dihedral" and "smooth_dih" not in self.tried_actions_on_best:
@@ -480,6 +481,7 @@ class AdaptiveFitController:
             diagnosis = "coupling"
             action = focus_action
         elif stagnating and "boost" not in self.tried_actions_on_best:
+            self.params.focus_group = None
             self._set_alpha(worst, min(0.55, self._get_alpha(worst) * 1.5))
             self._scale_k_damp(worst, 1.25)
             self.params.bad_boost_max = float(min(3.5, self.params.bad_boost_max * 1.2))
