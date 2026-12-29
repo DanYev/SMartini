@@ -20,8 +20,11 @@ from typing import Optional
 
 import requests
 from bs4 import BeautifulSoup
-from rdkit import Chem, rdBase
-from rdkit.Chem import rdMolDescriptors, rdchem
+try:
+    from rdkit import Chem, rdBase
+    from rdkit.Chem import rdMolDescriptors, rdchem
+except ImportError:
+    Chem = rdBase = rdMolDescriptors = rdchem = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 

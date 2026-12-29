@@ -18,7 +18,10 @@ def setup_logging(level=logging.INFO, force=False):
         else:
                 root_logger.setLevel(level)
 
-from smartini import nonbonded, solver, topology
+try:
+    from smartini import nonbonded, solver, topology
+except ImportError:
+    pass
 try:
     from ._version import __version__
 except ImportError:

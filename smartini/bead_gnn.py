@@ -34,8 +34,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from rdkit import Chem
-from rdkit.Chem import rdMolDescriptors
+try:
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
+except ImportError:
+    Chem = rdMolDescriptors = None  # type: ignore[assignment]
 
 from .nonbonded import read_delta_f_types
 
@@ -61,13 +64,17 @@ ALLOWED_ELEMENTS = [6, 7, 8, 9, 15, 16, 17, 35, 53]  # C, N, O, F, P, S, Cl, Br,
 HALOGEN_NUMS = {9, 17, 35, 53}
 HETERO_NUMS = {7, 8, 15, 16}
 
-HYBRIDIZATIONS = [
-    Chem.rdchem.HybridizationType.SP,
-    Chem.rdchem.HybridizationType.SP2,
-    Chem.rdchem.HybridizationType.SP3,
-    Chem.rdchem.HybridizationType.SP3D,
-    Chem.rdchem.HybridizationType.SP3D2,
-]
+HYBRIDIZATIONS = (
+    [
+        Chem.rdchem.HybridizationType.SP,
+        Chem.rdchem.HybridizationType.SP2,
+        Chem.rdchem.HybridizationType.SP3,
+        Chem.rdchem.HybridizationType.SP3D,
+        Chem.rdchem.HybridizationType.SP3D2,
+    ]
+    if Chem is not None
+    else []
+)
 
 ATOM_FEAT_DIM = 36
 AA_EDGE_DIM = 7
