@@ -581,17 +581,23 @@ def update_dihedrals(
         # within 3 cycles (instead of freezing multi-term dihedrals at alpha <= 0.01).
         if fit_params is not None:
             g = 1.0 if gain is None else float(gain)
-            base_alpha = float(fit_params.alpha_dihedral)
-            if len(terms) > 1 and g <= 1.0:
-                base_alpha = min(base_alpha, 0.15)
-            alpha = min(base_alpha * g, float(fit_params.alpha_cap_dihedral))
+            if len(terms) == 1:
+                base_alpha = max(float(fit_params.alpha_dihedral), 0.15)
+                alpha_cap = max(float(fit_params.alpha_cap_dihedral), 0.50)
+            else:
+                base_alpha = float(fit_params.alpha_dihedral)
+                if g <= 1.0:
+                    base_alpha = min(base_alpha, 0.15)
+                alpha_cap = float(fit_params.alpha_cap_dihedral)
+            alpha = min(base_alpha * g, alpha_cap)
             alpha = max(alpha, 0.0)
         else:
             alpha = float(CFG.alpha_max) if len(terms) == 1 else min(float(CFG.alpha_max), 0.15)
             alpha = max(alpha, float(CFG.alpha_min))
         if n_shared > 1:
             alpha /= float(n_shared)
-        pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
+        delta_log = np.clip(np.log(aa_density) - np.log(cg_density), -4.0, 4.0)
+        pmf = -alpha * kT * delta_log + pmf_pot
 
         harmonics = sorted({int(t[7]) for t in terms})
         # Weight both AA wells and spurious CG-only peaks while suppressing mutually empty tail bins.
@@ -642,12 +648,23 @@ def update_dihedrals(
                 return 90.0
             return float(np.mean(np.asarray(vals, dtype=float)))
 
+        i, j, k, l = (int(terms[0][0]), int(terms[0][1]), int(terms[0][2]), int(terms[0][3]))
+        theta_ijk_avg = _mean_aa_adjacent_angle(i, j, k)
+        theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
+        sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
+        sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
+        sin3_prod = float((sin_ijk ** 3) * (sin_jkl ** 3))
+        sin3_floor = float(getattr(CFG, "type11_sin3_floor", 0.35))
+        scale_cbt = max(sin3_prod, sin3_floor)
+
         aa_vals = np.asarray(aa_vals, dtype=float)
         cg_vals = np.asarray(cg_vals, dtype=float)
         bins = np.linspace(-180.0, 180.0, nbins + 1)
         phi_grid = 0.5 * (bins[:-1] + bins[1:])
 
         U_expected = _eval_type11_potential(terms[0], phi_grid)
+        if CFG.scale_by_sin3_for_type11:
+            U_expected = U_expected * scale_cbt
         pmf_pot = U_expected - float(np.min(U_expected))
 
         aa_hist, _ = np.histogram(wrap_to_180(aa_vals), bins=bins, density=True)
@@ -662,12 +679,6 @@ def update_dihedrals(
         cg_density = np.clip(cg_density, CFG.min_prob, None)
         cg_density /= np.sum(cg_density)
 
-        i, j, k, l = (int(terms[0][0]), int(terms[0][1]), int(terms[0][2]), int(terms[0][3]))
-        theta_ijk_avg = _mean_aa_adjacent_angle(i, j, k)
-        theta_jkl_avg = _mean_aa_adjacent_angle(j, k, l)
-        sin_ijk = np.sin(np.deg2rad(theta_ijk_avg))
-        sin_jkl = np.sin(np.deg2rad(theta_jkl_avg))
-        sin3_prod = float((sin_ijk ** 3) * (sin_jkl ** 3))
         if fit_params is not None:
             g = 1.0 if gain is None else float(gain)
             alpha = min(float(fit_params.alpha_dihedral) * g, float(fit_params.alpha_cap_dihedral))
@@ -676,7 +687,8 @@ def update_dihedrals(
             alpha = CFG.alpha_max
         if n_shared > 1 and (CFG.scale_by_sin3_for_type11 or sin3_prod >= 0.25):
             alpha /= float(n_shared)
-        pmf = -alpha * kT * (np.log(aa_density) - np.log(cg_density)) + pmf_pot
+        delta_log = np.clip(np.log(aa_density) - np.log(cg_density), -4.0, 4.0)
+        pmf = -alpha * kT * delta_log + pmf_pot
         pmf -= np.min(pmf)
         weights = np.power(np.maximum(aa_density, cg_density), 0.25)
         k_phi_new, a_new = _fit_type11_to_target(
@@ -686,7 +698,6 @@ def update_dihedrals(
         )
 
         if CFG.scale_by_sin3_for_type11:
-            scale_cbt = max(sin3_prod, 0.1)
             k_phi_new = float(k_phi_new / scale_cbt)
 
         k_phi_new = float(np.clip(k_phi_new, CFG.dihedral_k_lower, CFG.dihedral_k_upper))

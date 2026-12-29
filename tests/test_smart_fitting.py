@@ -664,3 +664,78 @@ def test_shared_ring_flip_dihedrals_and_nonlinear_cbt(monkeypatch):
     for row_u, row_s in zip(nl_unscaled.dihedrals, nl_scaled.dihedrals):
         assert row_u[4] == 11 and row_s[4] == 11
         assert row_s[5] == pytest.approx(row_u[5] / 4.0, rel=1e-6)
+
+
+def test_type11_sin3_fixed_point_no_blowup(monkeypatch):
+    from smartini.config import CFG
+
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_cbt_fixedpoint_test")
+    rng = np.random.default_rng(13)
+    samples = np.concatenate([rng.normal(-60.0, 20.0, 600), rng.normal(60.0, 20.0, 600)])
+    # Near-linear flanking angle (165 deg) so scale_cbt == type11_sin3_floor
+    ic = {
+        (0, 1, 2, 3, "dihedral"): samples,
+        (0, 1, 2, "angle"): np.full(1200, 165.0),
+        (1, 2, 3, "angle"): np.full(1200, 165.0),
+    }
+
+    monkeypatch.setattr(CFG, "scale_by_sin3_for_type11", True)
+    monkeypatch.setattr(CFG, "type11_sin3_floor", 0.35, raising=False)
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", False)
+
+    k_start = 25.0
+    topo = SimpleNamespace(
+        dihedrals=[[0, 1, 2, 3, 11, k_start, 0.5, -0.2, 0.3, 0.1, -0.1, ""]],
+        ringbeads=[],
+    )
+    mod6.update_dihedrals(topo, ic, ic)
+    k_after_1 = topo.dihedrals[0][5]
+    for _ in range(3):
+        mod6.update_dihedrals(topo, ic, ic)
+    k_after_4 = topo.dihedrals[0][5]
+    assert k_after_1 < 2.0 * k_start
+    assert k_after_4 == pytest.approx(k_after_1, rel=1e-2)
+
+
+def test_unimodal_dihedral_alpha_floor_and_log_clamp(monkeypatch):
+    from smartini.config import CFG
+    from smartini.lpmath import _eval_type9_potential
+
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_unimodal_clamp_test")
+    rng = np.random.default_rng(21)
+    # Tight unimodal AA distribution vs wide/misaligned CG distribution -> many empty bins
+    samples_aa = rng.normal(0.0, 12.0, 600)
+    samples_cg = rng.normal(180.0, 12.0, 600)
+    ic_aa = {(0, 1, 2, 3, "dihedral"): samples_aa}
+    ic_cg = {(0, 1, 2, 3, "dihedral"): samples_cg}
+
+    monkeypatch.setattr(CFG, "scale_shared_dihedrals", False)
+    monkeypatch.setattr(CFG, "min_prob", 1e-12)
+
+    fp = mod6.FitParams(alpha_dihedral=0.02, alpha_cap_dihedral=0.35)
+    per_term = {"dihedral": {(0, 1, 2, 3): 0.15}}
+
+    topo_uni = SimpleNamespace(
+        dihedrals=[[0, 1, 2, 3, 9, 0.0, 1.0, 1, ""]],
+        ringbeads=[],
+    )
+    topo_multi = SimpleNamespace(
+        dihedrals=[
+            [0, 1, 2, 3, 9, 0.0, 1.0, 1, ""],
+            [0, 1, 2, 3, 9, 0.0, 0.0, 2, ""],
+        ],
+        ringbeads=[],
+    )
+
+    mod6.update_dihedrals(topo_uni, ic_aa, ic_cg, fit_params=fp, per_term_w1=per_term)
+    mod6.update_dihedrals(topo_multi, ic_aa, ic_cg, fit_params=fp, per_term_w1=per_term)
+
+    k_uni = topo_uni.dihedrals[0][6]
+    k_multi_n1 = [t[6] for t in topo_multi.dihedrals if t[7] == 1][0]
+
+    # Single-term dihedral updates substantially faster than heavily damped 2-term dihedral
+    assert k_uni > k_multi_n1 * 2.0
+
+    # Empty bins with min_prob=1e-12 must not produce runaway k spikes due to log-ratio clamp
+    u_uni = _eval_type9_potential(topo_uni.dihedrals, np.linspace(-180.0, 180.0, 360))
+    assert (np.max(u_uni) - np.min(u_uni)) < 15.0
