@@ -1133,3 +1133,175 @@ def harmonic_angle_reaches_linearity(
     hi = float(theta0_deg) + float(n_sigma) * sigma_deg
     lo = float(theta0_deg) - float(n_sigma) * sigma_deg
     return hi >= float(cutoff_deg) or lo <= 180.0 - float(cutoff_deg)
+
+
+def wasserstein_1d(u_values: np.ndarray, v_values: np.ndarray) -> float:
+    """1D Wasserstein distance: integral |F_U(x) - F_V(x)| dx."""
+    u = np.sort(np.asarray(u_values, dtype=float))
+    v = np.sort(np.asarray(v_values, dtype=float))
+    if u.size == 0 or v.size == 0:
+        return float("nan")
+    all_vals = np.sort(np.concatenate([u, v]))
+    u_cdf = np.searchsorted(u, all_vals, side="right").astype(float) / len(u)
+    v_cdf = np.searchsorted(v, all_vals, side="right").astype(float) / len(v)
+    dx = np.diff(all_vals)
+    return float(np.sum(np.abs(u_cdf[:-1] - v_cdf[:-1]) * dx))
+
+
+def wasserstein_distance(
+    aa_vals: np.ndarray,
+    cg_vals: np.ndarray,
+    value_type: str = "bond",
+) -> float:
+    """Normalised 1D Wasserstein distance in [0, 1].
+
+    - ``"dihedral"``: circularly centred on ``circular_mean(AA)``, wrapped to
+      ``[-180, 180]``, then ``W_1(AA, CG) / 180.0``.
+    - ``"angle"``: ``W_1(AA, CG) / 180.0``.
+    - ``"bond"`` / ``"constraint"``: ``W_1(AA, CG) / combined_range`` (0.0 if
+      range ``<= 1e-9``).
+    """
+    aa = np.asarray(aa_vals, dtype=float)
+    cg = np.asarray(cg_vals, dtype=float)
+    if aa.size == 0 or cg.size == 0:
+        return float("nan")
+
+    if value_type == "dihedral":
+        shift = float(circular_mean(aa))
+        aa_w = wrap_to_180(aa - shift)
+        cg_w = wrap_to_180(cg - shift)
+        return wasserstein_1d(aa_w, cg_w) / 180.0
+
+    if value_type == "angle":
+        return wasserstein_1d(aa, cg) / 180.0
+
+    w = wasserstein_1d(aa, cg)
+    data_range = float(max(float(aa.max()), float(cg.max())) - min(float(aa.min()), float(cg.min())))
+    return (w / data_range) if data_range > 1e-9 else 0.0
+
+
+def compute_internal_wasserstein(
+    aa_internal: Dict[Any, Any],
+    cg_internal: Dict[Any, Any],
+    topo: Any,
+    include_per_term: bool = False,
+) -> Dict[str, Any]:
+    """Compute per-term and aggregate AA/CG Wasserstein distances for a topology.
+
+    When ``include_per_term=False`` (default), the returned dict contains only
+    JSON-safe summary statistics and distance lists (safe to unpack directly
+    into ``json.dumps``). When ``include_per_term=True``, an additional
+    ``"per_term_w1"`` mapping with tuple keys is included.
+    """
+    bond_dists: list[float] = []
+    constraint_dists: list[float] = []
+    angle_dists: list[float] = []
+    dihedral_dists: list[float] = []
+
+    per_bond: dict[tuple[int, int], float] = {}
+    per_constraint: dict[tuple[int, int], float] = {}
+    per_angle: dict[tuple[int, int, int], float] = {}
+    per_dihedral: dict[tuple[int, int, int, int], float] = {}
+
+    seen_bonds: set[tuple[int, int]] = set()
+    for bond in topo.bonds:
+        i, j = int(bond[0]), int(bond[1])
+        key = (i, j)
+        if key in seen_bonds:
+            continue
+        seen_bonds.add(key)
+        aa_vals = aa_internal.get((i, j, "constraint"))
+        if aa_vals is None:
+            aa_vals = aa_internal.get((i, j, "bond"))
+        cg_vals = cg_internal.get((i, j, "bond"))
+        if aa_vals is not None and cg_vals is not None:
+            d = wasserstein_distance(aa_vals, cg_vals, "bond")
+            if not np.isnan(d):
+                d_r = round(float(d), 6)
+                bond_dists.append(d_r)
+                per_bond[key] = float(d)
+
+    seen_constraints: set[tuple[int, int]] = set()
+    for constraint in topo.constraints:
+        i, j = int(constraint[0]), int(constraint[1])
+        key = (i, j)
+        if key in seen_constraints:
+            continue
+        seen_constraints.add(key)
+        aa_vals = aa_internal.get((i, j, "constraint"))
+        cg_vals = cg_internal.get((i, j, "constraint"))
+        if aa_vals is not None and cg_vals is not None:
+            d = wasserstein_distance(aa_vals, cg_vals, "constraint")
+            if not np.isnan(d):
+                d_r = round(float(d), 6)
+                constraint_dists.append(d_r)
+                per_constraint[key] = float(d)
+
+    seen_angles: set[tuple[int, int, int]] = set()
+    for angle in topo.angles:
+        i, j, k = int(angle[0]), int(angle[1]), int(angle[2])
+        key = (i, j, k)
+        if key in seen_angles:
+            continue
+        seen_angles.add(key)
+        aa_vals = aa_internal.get((i, j, k, "angle"))
+        cg_vals = cg_internal.get((i, j, k, "angle"))
+        if aa_vals is not None and cg_vals is not None:
+            d = wasserstein_distance(aa_vals, cg_vals, "angle")
+            if not np.isnan(d):
+                d_r = round(float(d), 6)
+                angle_dists.append(d_r)
+                per_angle[key] = float(d)
+
+    # Deduplicate multi-harmonic funct=9 dihedrals (same (i, j, k, l) quartet appears once per multiplicity)
+    seen_dihedrals: set[tuple[int, int, int, int]] = set()
+    for dihedral in topo.dihedrals:
+        i, j, k, l_idx = int(dihedral[0]), int(dihedral[1]), int(dihedral[2]), int(dihedral[3])
+        key = (i, j, k, l_idx)
+        if key in seen_dihedrals:
+            continue
+        seen_dihedrals.add(key)
+        aa_vals = aa_internal.get((i, j, k, l_idx, "dihedral"))
+        cg_vals = cg_internal.get((i, j, k, l_idx, "dihedral"))
+        if aa_vals is not None and cg_vals is not None:
+            d = wasserstein_distance(aa_vals, cg_vals, "dihedral")
+            if not np.isnan(d):
+                d_r = round(float(d), 6)
+                dihedral_dists.append(d_r)
+                per_dihedral[key] = float(d)
+
+    def _mean_or_none(vals: list[float]) -> Optional[float]:
+        return round(float(np.mean(vals)), 5) if vals else None
+
+    bond_mean = _mean_or_none(bond_dists)
+    constraint_mean = _mean_or_none(constraint_dists)
+    angle_mean = _mean_or_none(angle_dists)
+    dihedral_mean = _mean_or_none(dihedral_dists)
+    group_means = [m for m in (bond_mean, angle_mean, dihedral_mean) if m is not None]
+    max_mean_w1 = round(float(max(group_means)), 5) if group_means else 0.0
+
+    all_terms = bond_dists + constraint_dists + angle_dists + dihedral_dists
+    result: Dict[str, Any] = {
+        "n_bonds": len(bond_dists),
+        "n_constraints": len(constraint_dists),
+        "n_angles": len(angle_dists),
+        "n_dihedrals": len(dihedral_dists),
+        "bond_wass_mean": bond_mean,
+        "constraint_wass_mean": constraint_mean,
+        "angle_wass_mean": angle_mean,
+        "dihedral_wass_mean": dihedral_mean,
+        "overall_wass_mean": _mean_or_none(all_terms),
+        "max_mean_w1": max_mean_w1,
+        "bond_dists": bond_dists,
+        "constraint_dists": constraint_dists,
+        "angle_dists": angle_dists,
+        "dihedral_dists": dihedral_dists,
+    }
+    if include_per_term:
+        result["per_term_w1"] = {
+            "bond": per_bond,
+            "constraint": per_constraint,
+            "angle": per_angle,
+            "dihedral": per_dihedral,
+        }
+    return result

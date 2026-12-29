@@ -158,6 +158,16 @@ class SMConfig:
     # Refinement guardrails
     alpha_max: float = 0.20
     alpha_min: float = 0.02
+    # Adaptive cyclic bonded fitting
+    fit_max_cycles: int = 10  # Max number of adaptive fitting cycles (n_max)
+    fit_steps_per_cycle: int = 2  # CG MD + update fits per cycle
+    fit_w1_tol: float = 0.05  # Early-stop threshold on max(av_bond, av_angle, av_dih) W1
+    fit_lock_w1: float = 0.025  # Per-term W1 <= this locks the potential (gain = 0)
+    fit_bad_w1: float = 0.20  # Per-term W1 >= this reaches fit_bad_boost_max
+    fit_bad_boost_max: float = 2.5  # Max gain multiplier for bad potentials
+    fit_min_improve: float = 0.002  # Minimum max_mean_w1 drop to count a cycle as improved
+    fit_cg_nsteps: int = 200000  # Default CG MD steps per fit step
+    fit_first_dt: float = 0.005  # Initial / crash-fallback CG MD timestep in ps
 
 
 def _base_config_path() -> Path:

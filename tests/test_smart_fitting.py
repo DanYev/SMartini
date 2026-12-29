@@ -1,0 +1,328 @@
+"""Unit tests for adaptive Wasserstein-guided bonded CG fitting."""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import pickle
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from smartini.lpmath import (
+    compute_internal_wasserstein,
+    reb_min_k,
+    wasserstein_1d,
+    wasserstein_distance,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_pipeline_module(filename: str, module_name: str):
+    path = REPO_ROOT / "pipeline" / filename
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_wasserstein_helpers_and_json_safety():
+    x = np.array([0.24, 0.25, 0.26, 0.27])
+    assert wasserstein_1d(x, x) == pytest.approx(0.0)
+    assert wasserstein_distance(x, x, "bond") == pytest.approx(0.0)
+    assert wasserstein_distance(np.array([90.0, 95.0]), np.array([90.0, 95.0]), "angle") == pytest.approx(0.0)
+
+    # Circular wrap across +/-180 deg should be near zero
+    d_aa = np.array([179.0, -179.0, 178.5, -178.5])
+    d_cg = np.array([179.5, -179.5, 179.0, -179.0])
+    assert wasserstein_distance(d_aa, d_cg, "dihedral") < 0.01
+
+    topo = SimpleNamespace(
+        bonds=[[0, 1, 1, 0.25, 5000.0, ""]],
+        constraints=[],
+        angles=[[0, 1, 2, 1, 120.0, 50.0, ""]],
+        dihedrals=[],
+    )
+    aa_ic = {
+        (0, 1, "constraint"): np.array([0.24, 0.25, 0.26]),
+        (0, 1, 2, "angle"): np.array([110.0, 120.0, 130.0]),
+    }
+    cg_ic = {
+        (0, 1, "bond"): np.array([0.24, 0.25, 0.26]),
+        (0, 1, 2, "angle"): np.array([128.0, 138.0, 148.0]),
+    }
+    res_plain = compute_internal_wasserstein(aa_ic, cg_ic, topo, include_per_term=False)
+    assert "per_term_w1" not in res_plain
+    json.dumps(res_plain)  # must be JSON serializable
+    assert res_plain["dihedral_wass_mean"] is None
+    assert res_plain["bond_wass_mean"] == pytest.approx(0.0)
+    assert res_plain["angle_wass_mean"] == pytest.approx(18.0 / 180.0, abs=1e-4)
+    assert res_plain["max_mean_w1"] == pytest.approx(res_plain["angle_wass_mean"])
+
+    res_terms = compute_internal_wasserstein(aa_ic, cg_ic, topo, include_per_term=True)
+    assert "per_term_w1" in res_terms
+    assert (0, 1) in res_terms["per_term_w1"]["bond"]
+    assert (0, 1, 2) in res_terms["per_term_w1"]["angle"]
+
+
+def test_term_gain_locking_and_boosting():
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_smart_test")
+    params = mod6.FitParams(lock_w1=0.025, target_w1=0.05, bad_w1=0.20, bad_boost_max=2.5)
+    assert mod6.term_gain(0.01, params) == 0.0
+    assert mod6.term_gain(0.025, params) == 0.0
+    mid = mod6.term_gain(0.0375, params)
+    assert 0.0 < mid < 1.0
+    assert mod6.term_gain(0.05, params) == pytest.approx(1.0)
+    assert mod6.term_gain(0.20, params) == pytest.approx(2.5)
+    assert mod6.term_gain(0.50, params) == pytest.approx(2.5)
+    assert mod6.term_gain(None, params) == 1.0
+
+
+def test_per_term_locking_aggressive_update_and_focus():
+    mod6 = _load_pipeline_module("6_cgmd_upd.py", "pipeline_step6_lock_test")
+    rng = np.random.default_rng(123)
+
+    # Bonds: (0,1) locked, (1,2) moderate, (2,3) bad -> (2,3) moves more than (1,2)
+    b_aa = rng.normal(0.30, 0.01, size=500)
+    b_cg = rng.normal(0.25, 0.01, size=500)
+    topo = SimpleNamespace(
+        bonds=[
+            [0, 1, 1, 0.25, 5000.0, ""],
+            [1, 2, 1, 0.25, 5000.0, ""],
+            [2, 3, 1, 0.25, 5000.0, ""],
+        ],
+        constraints=[[3, 4, 1, 0.26, ""]],
+        angles=[
+            [0, 1, 2, 10, 150.0, 100.0, ""],
+            [1, 2, 3, 1, 120.0, 50.0, ""],
+        ],
+        dihedrals=[
+            [0, 1, 2, 3, 9, 0.0, 10.0, 1, ""],
+            [1, 2, 3, 4, 9, 0.0, 10.0, 1, ""],
+            [2, 3, 4, 5, 11, 5.0, 0.1, 0.2, 0.3, 0.4, 0.5, ""],
+        ],
+    )
+    aa_ic = {
+        (0, 1, "constraint"): b_aa,
+        (1, 2, "constraint"): b_aa,
+        (2, 3, "constraint"): b_aa,
+        (3, 4, "constraint"): b_aa,
+        (0, 1, 2, "angle"): np.clip(rng.normal(150.0, 18.0, size=500), 80.0, 175.0),
+        (1, 2, 3, "angle"): np.clip(rng.normal(120.0, 10.0, size=500), 60.0, 170.0),
+        (0, 1, 2, 3, "dihedral"): rng.normal(30.0, 20.0, size=500),
+        (1, 2, 3, 4, "dihedral"): rng.normal(30.0, 20.0, size=500),
+        (2, 3, 4, 5, "dihedral"): rng.normal(10.0, 25.0, size=500),
+    }
+    cg_ic = {
+        (0, 1, "bond"): b_cg,
+        (1, 2, "bond"): b_cg,
+        (2, 3, "bond"): b_cg,
+        (3, 4, "constraint"): b_cg,
+        (0, 1, 2, "angle"): np.clip(rng.normal(150.0, 4.0, size=500), 120.0, 170.0),
+        (1, 2, 3, "angle"): np.clip(rng.normal(100.0, 10.0, size=500), 60.0, 170.0),
+        (0, 1, 2, 3, "dihedral"): rng.normal(-30.0, 20.0, size=500),
+        (1, 2, 3, 4, "dihedral"): rng.normal(-30.0, 20.0, size=500),
+        (2, 3, 4, 5, "dihedral"): rng.normal(-20.0, 25.0, size=500),
+    }
+    per_term_w1 = {
+        "bond": {(0, 1): 0.01, (1, 2): 0.05, (2, 3): 0.25},
+        "constraint": {(3, 4): 0.01},
+        "angle": {(0, 1, 2): 0.15, (1, 2, 3): 0.01},
+        "dihedral": {(0, 1, 2, 3): 0.01, (1, 2, 3, 4): 0.20, (2, 3, 4, 5): 0.01},
+    }
+    params = mod6.FitParams(dihedral_smooth_sigma=1.5)
+    orig_d0 = copy.deepcopy(topo.dihedrals[0])
+    orig_d2 = copy.deepcopy(topo.dihedrals[2])
+
+    mod6.update_bonds(topo, aa_ic, cg_ic, fit_params=params, per_term_w1=per_term_w1)
+    assert topo.bonds[0][3] == pytest.approx(0.25)  # locked bond
+    assert topo.constraints[0][3] == pytest.approx(0.26)  # locked constraint
+    assert topo.bonds[2][3] > topo.bonds[1][3] > 0.25  # bad bond updated more aggressively
+
+    mod6.update_angles(topo, aa_ic, cg_ic, fit_params=params, per_term_w1=per_term_w1)
+    assert topo.angles[1][4] == pytest.approx(120.0)  # locked angle
+    assert topo.angles[0][5] >= reb_min_k(topo.angles[0][4]) - 1e-6  # ReB floor preserved
+
+    mod6.update_dihedrals(topo, aa_ic, cg_ic, fit_params=params, per_term_w1=per_term_w1)
+    assert topo.dihedrals[0] == orig_d0  # locked type-9
+    assert topo.dihedrals[2] == orig_d2  # locked type-11
+    assert np.isfinite(topo.dihedrals[1][5]) and np.isfinite(topo.dihedrals[1][6])
+
+    # focus_group restricts updates to that group only
+    focus_params = mod6.FitParams(focus_group="angle")
+    assert mod6.update_bonds(topo, aa_ic, cg_ic, fit_params=focus_params, per_term_w1=per_term_w1) == (0, 0)
+    assert mod6.update_dihedrals(topo, aa_ic, cg_ic, fit_params=focus_params, per_term_w1=per_term_w1) == (0, 0)
+
+
+def test_adaptive_controller_diagnosis_and_history():
+    mod7 = _load_pipeline_module("7_fit_bonded.py", "pipeline_step7_ctrl_test")
+    FitParams = mod7.FitParams
+    ctrl = mod7.AdaptiveFitController(FitParams(), min_improve=0.002, alpha_min=0.02, initial_best=0.20)
+
+    def _m(b, a, d):
+        return {
+            "bond_wass_mean": b,
+            "angle_wass_mean": a,
+            "dihedral_wass_mean": d,
+            "max_mean_w1": max(b, a, d),
+        }
+
+    # Stagnation -> boost
+    improved, diag, action = ctrl.evaluate_cycle(
+        _m(0.03, 0.20, 0.04),
+        [_m(0.03, 0.199, 0.04), _m(0.03, 0.199, 0.04)],
+        [{}, {}],
+    )
+    assert not improved
+    assert diag == "stagnation"
+    assert action == "boost"
+    boosted_alpha = ctrl.params.alpha_angle
+    assert boosted_alpha > 0.20
+
+    # Boost failed next cycle -> switches to damping instead of repeating boost
+    improved, diag, action = ctrl.evaluate_cycle(
+        _m(0.03, 0.20, 0.04),
+        [_m(0.03, 0.199, 0.04), _m(0.03, 0.201, 0.04)],
+        [{}, {}],
+    )
+    assert not improved
+    assert action == "damp"
+    assert ctrl.params.alpha_angle < boosted_alpha
+
+    # Coupling -> focus_group
+    ctrl2 = mod7.AdaptiveFitController(FitParams(), min_improve=0.002, alpha_min=0.02, initial_best=0.15)
+    improved, diag, action = ctrl2.evaluate_cycle(
+        _m(0.08, 0.15, 0.04),
+        [_m(0.05, 0.155, 0.04), _m(0.05, 0.154, 0.04)],
+        [{}, {}],
+    )
+    assert not improved
+    assert action == "focus_angle"
+    assert ctrl2.params.focus_group == "angle"
+
+    # MD crash -> crash_damp
+    ctrl3 = mod7.AdaptiveFitController(FitParams(), min_improve=0.002, alpha_min=0.02, initial_best=0.15)
+    alpha0 = ctrl3.params.alpha_angle
+    improved, diag, action = ctrl3.evaluate_cycle(_m(0.08, 0.15, 0.04), [], [], md_failed=True)
+    assert not improved
+    assert diag == "md_crash"
+    assert action == "crash_damp"
+    assert ctrl3.params.alpha_angle < alpha0
+
+
+def test_run_smart_fitting_early_stop_and_revert(tmp_path: Path, monkeypatch):
+    mod7 = _load_pipeline_module("7_fit_bonded.py", "pipeline_step7_e2e_test")
+    rng = np.random.default_rng(9)
+
+    wdir = tmp_path / "MOL"
+    rundir = wdir / "cg_md" / "mdrun"
+    rundir.mkdir(parents=True)
+    (rundir / "samples.xtc").write_bytes(b"init")
+    (rundir / "topology.pdb").write_text("init\n", encoding="utf-8")
+
+    aa_b = rng.normal(0.25, 0.01, size=200)
+    aa_a = rng.normal(120.0, 5.0, size=200)
+    aa_ic = {(0, 1, "constraint"): aa_b, (0, 1, 2, "angle"): aa_a}
+    with open(wdir / "internal_coords.pkl", "wb") as fh:
+        pickle.dump(aa_ic, fh)
+
+    class FakeTopo:
+        def __init__(self):
+            self.bonds = [[0, 1, 1, 0.25, 5000.0, ""]]
+            self.constraints = []
+            self.angles = [[0, 1, 2, 1, 100.0, 50.0, ""]]
+            self.dihedrals = []
+
+        def to_itp(self, out_file):
+            Path(out_file).write_text(f"angle={self.angles[0][4]:.4f}\n", encoding="utf-8")
+
+    saved_states = []
+    monkeypatch.setattr(mod7.smartini.topology, "read_itp", lambda _p: FakeTopo())
+
+    # Sequence: init bad (100 deg), c1s1 better (115 deg), c1s2 converged (120 deg)
+    cg_angles = [
+        rng.normal(95.0, 5.0, size=200),
+        rng.normal(112.0, 5.0, size=200),
+        rng.normal(120.0, 5.0, size=200),
+    ]
+    call_idx = {"n": 0}
+
+    def fake_md(nsteps, dt, reuse_setup):
+        (rundir / "samples.xtc").write_bytes(f"run{call_idx['n']}".encode())
+
+    def fake_load_cg(_topo):
+        idx = min(call_idx["n"], len(cg_angles) - 1)
+        call_idx["n"] += 1
+        return {(0, 1, "bond"): aa_b, (0, 1, 2, "angle"): cg_angles[idx]}
+
+    def fake_save(topo_obj, out_path):
+        saved_states.append(topo_obj.angles[0][4])
+        topo_obj.to_itp(out_path)
+
+    summary = mod7.run_smart_fitting(
+        nsteps=1000,
+        max_cycles=5,
+        steps_per_cycle=2,
+        w1_tol=0.05,
+        first_dt=0.005,
+        wdir=wdir,
+        mol_dir=wdir,
+        cg_dir=wdir / "cg_md",
+        molname="MOL",
+        cg_runname="mdrun",
+        run_md_fn=fake_md,
+        load_cg_fn=fake_load_cg,
+        save_topo_fn=fake_save,
+    )
+    assert summary["converged"] is True
+    assert summary["cycles_run"] == 1
+    assert summary["best_max_w1"] < 0.05
+    assert (wdir / "fit_history.json").exists()
+    fit_log = wdir / "fitting.log"
+    assert fit_log.exists()
+    first_log_text = fit_log.read_text(encoding="utf-8")
+    assert "Converged at cycle 1" in first_log_text
+    assert not (rundir / ".best_cg").exists()
+
+    # Now verify revert on MD crash keeps best CG file and topology
+    (rundir / "samples.xtc").write_bytes(b"best_init")
+    call_idx2 = {"n": 0}
+
+    def crash_md(nsteps, dt, reuse_setup):
+        if reuse_setup:
+            (rundir / "samples.xtc").write_bytes(b"corrupted_run")
+            raise RuntimeError("LINCS blew up")
+        (rundir / "samples.xtc").write_bytes(b"best_init")
+
+    def static_load_cg(_topo):
+        call_idx2["n"] += 1
+        return {(0, 1, "bond"): aa_b, (0, 1, 2, "angle"): rng.normal(90.0, 5.0, size=200)}
+
+    summary2 = mod7.run_smart_fitting(
+        nsteps=1000,
+        max_cycles=2,
+        steps_per_cycle=2,
+        w1_tol=0.05,
+        first_dt=0.005,
+        wdir=wdir,
+        mol_dir=wdir,
+        cg_dir=wdir / "cg_md",
+        molname="MOL",
+        cg_runname="mdrun",
+        run_md_fn=crash_md,
+        load_cg_fn=static_load_cg,
+        save_topo_fn=fake_save,
+    )
+    assert summary2["converged"] is False
+    assert summary2["cycles_run"] == 2
+    assert summary2["cycles"][0]["diagnosis"] == "md_crash"
+    second_log_text = fit_log.read_text(encoding="utf-8")
+    assert "LINCS blew up" in second_log_text
+    assert "Converged at cycle 1" not in second_log_text  # overwritten on new run
+    assert (rundir / "samples.xtc").read_bytes() == b"best_init"
+    assert not (rundir / ".best_cg").exists()
