@@ -23,6 +23,10 @@ Notes from debugging cyclic bonded fitting on `LIB` (`local/systems/LIB/fitting.
    - Keep 2 ns for fast fitting cycles, and use a longer run (e.g. 20 ns `cg_md/prod/`) for final validation.
    - Check near-linear flanking angles (e.g. `LIB`'s `6-14-15` at `162.1°`) where CBT type-11 vs type-9 classification is unstable. Inspect the 3 worst torsions (`(9, 15, 5, 11)`, `(10, 15, 5, 11)`, `(3, 5, 11, 15)`) in `LIB.itp` to confirm whether they are bimodal or noisy-tail type-11 fits.
 
+6. **Prune redundant overlapping dihedrals/angles on shared ring–ring bonds (`pipeline/3_gen_cg_topo.py`)**
+   - In `FTA` and `DMBI`, 1D per-term W₁ is low (`0.022–0.033`), so each local coordinate looks well fitted, while the sum of redundant overlapping dihedrals/angles sharing the same ring–ring central bond stiffens the global hinge mode by `~0.6 Å` (e.g., `FTA` `dist(2–10)` has `std=0.022 nm` in CG vs `0.084 nm` in AA).
+   - Pruning redundant dihedrals on shared central bonds in `3_gen_cg_topo.py` (or scaling down multi-dihedral groups sharing a central bond) would reduce global over-stiffening.
+
 ## Known Bugs / Numerical Issues (from Audit)
 
 1. **`pot_density = np.exp(-U_expected / kT)` clipped at `min_prob = 1e-12` erases stiff dihedral potentials**

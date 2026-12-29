@@ -872,14 +872,24 @@ if __name__ == "__main__":
     topo = smartini.topology.read_itp(str(in_itp))
 
     pickle_file = wdir / "internal_coords.pkl"
-    if pickle_file.exists():
+    aa_dir = CFG.aa_dir
+    aa_pdb = aa_dir / "topology.pdb"
+    aa_xtc = aa_dir / "samples.xtc"
+    cache_fresh = pickle_file.exists()
+    if cache_fresh:
+        cache_mtime = pickle_file.stat().st_mtime
+        if aa_xtc.exists() and aa_xtc.stat().st_mtime > cache_mtime:
+            logger.info("Stale cache %s (older than %s); recomputing.", pickle_file, aa_xtc)
+            cache_fresh = False
+        elif in_itp.exists() and in_itp.stat().st_mtime > cache_mtime:
+            logger.info("Stale cache %s (older than %s); recomputing.", pickle_file, in_itp)
+            cache_fresh = False
+
+    if cache_fresh:
         logger.info("Loading internal coordinates from %s", pickle_file)
         with open(pickle_file, "rb") as f:
             internal_coords = pickle.load(f)
     else:
-        aa_dir = CFG.aa_dir
-        aa_pdb = aa_dir / "topology.pdb"
-        aa_xtc = aa_dir / "samples.xtc"
         logger.info("Reading AA trajectory from %s", aa_dir)
         aa_traj = read_cog_trajectory(aa_pdb, aa_xtc, topo.aa_mapping, 
             selection=CFG.aa_selection, stop=2000)
