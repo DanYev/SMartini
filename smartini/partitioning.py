@@ -29,6 +29,23 @@ def sort_nested(lst):
     return sorted([sorted(sublist) for sublist in lst])
 
 
+def _bead_is_connected(bead, adj) -> bool:
+    """Return True if the heavy-atom indices in ``bead`` form a connected subgraph."""
+    bead_set = set(bead)
+    if len(bead_set) <= 1:
+        return True
+    start = next(iter(bead_set))
+    visited = {start}
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        for nbr in adj[node]:
+            if nbr in bead_set and nbr not in visited:
+                visited.add(nbr)
+                stack.append(nbr)
+    return len(visited) == len(bead_set)
+
+
 def _canonicalize_ring(ring):
     """Rotate and orient a cyclic ring tuple so it starts at ``min(ring)``."""
     r = tuple(ring)
@@ -334,12 +351,12 @@ def map_fragment(fragment, atoms, bonds, initial_rings, dtype=np.int32):
                     overlap = s1.intersection(s2)
                     if overlap:
                         new_bead_1 = s1 - overlap
-                        if len(new_bead_1) >= n_atoms_in_bead_min:
+                        if len(new_bead_1) >= n_atoms_in_bead_min and _bead_is_connected(new_bead_1, full_adj):
                             new_mapping_1 = mapping.copy()
                             new_mapping_1[i] = new_bead_1
                             new_mappings.append(new_mapping_1)
                         new_bead_2 = s2 - overlap
-                        if len(new_bead_2) >= n_atoms_in_bead_min:
+                        if len(new_bead_2) >= n_atoms_in_bead_min and _bead_is_connected(new_bead_2, full_adj):
                             new_mapping_2 = mapping.copy()
                             new_mapping_2[j] = new_bead_2
                             new_mappings.append(new_mapping_2)
@@ -410,6 +427,7 @@ def map_fragment(fragment, atoms, bonds, initial_rings, dtype=np.int32):
         return new_mappings
 
     frag_neis = [[n.GetIdx() for n in a.GetNeighbors()] for a in atoms]
+    full_adj = [set(neis) for neis in frag_neis]
     is_ring = any(atoms[a].IsInRing() for a in fragment)
     # ha_neis = frag_neis
     ha_neis = [[n for n in nei if n in fragment] for nei in frag_neis] # only consider neighbors in the fragment, since we will map each fragment separately and then merge the mappings.
@@ -529,29 +547,10 @@ def generate_mappings(molecule, min_beads=None, max_beads=None, dtype=np.int32):
 
     def map_overlap(beads, overlap):
         """Map overlapping beads when connecting the fragments"""
-
-        def bead_is_connected(bead):
-            """Not fully correct but OK for now"""
-            n_bonds = 0
-            n_atoms = len(bead)
-            for i in range(n_atoms):
-                for j in range(i + 1, n_atoms):
-                    bond_ij = [bead[i], bead[j]]
-                    if bond_ij in bonds:
-                        n_bonds += 1
-                        continue
-                    bond_ji = [bead[j], bead[i]]
-                    if bond_ji in bonds:
-                        n_bonds += 1
-                        continue
-            if n_bonds >= n_atoms - 1:
-                return True
-            return False
-        
         logger.debug(f"Mapping overlap of {overlap} with beads {beads}")
         beads_set = flat_set(beads)
         mappings = []
-        if len(beads_set) < 4:
+        if len(beads_set) < 4 and _bead_is_connected(beads_set, ha_adj):
             mappings.append([sorted(list(beads_set))])
         b1 = beads[0]
         b2 = beads[1]
@@ -559,10 +558,10 @@ def generate_mappings(molecule, min_beads=None, max_beads=None, dtype=np.int32):
         nb1.remove(overlap)
         nb2 = b2.copy()
         nb2.remove(overlap)
-        if len(nb1) > 0 and bead_is_connected(nb1):
+        if len(nb1) > 0 and _bead_is_connected(nb1, ha_adj):
             mapping_1 = sort_nested([nb1, b2])
             mappings.append(mapping_1)
-        if len(nb2) > 0 and bead_is_connected(nb2):
+        if len(nb2) > 0 and _bead_is_connected(nb2, ha_adj):
             mapping_2 = sort_nested([b1, nb2])
             mappings.append(mapping_2)
         return mappings
@@ -576,6 +575,7 @@ def generate_mappings(molecule, min_beads=None, max_beads=None, dtype=np.int32):
     bonds = _remove_shared_atoms_from_bonds(bonds, shared_atoms)
     atids = [a.GetIdx() for a in atoms]
     ha_neis = [[n.GetIdx() for n in a.GetNeighbors() if n.GetAtomicNum() > 1] for a in atoms]
+    ha_adj = [set(neis) for neis in ha_neis]
     ha_atoms_and_neis = [[a] + ha_neis[a] for a in atids]
 
     # Stage 1: local enumeration on each fragment.
@@ -720,16 +720,19 @@ def filter_mappings(
         return True
     
     atoms, bonds = _get_ha_graph(molecule)
+    ha_adj = [{n.GetIdx() for n in a.GetNeighbors() if n.GetAtomicNum() > 1} for a in atoms]
     atids = [a.GetIdx() for a in atoms]
     rings = molecule.GetRingInfo().AtomRings()
     rings = [set(ring) for ring in rings if len(ring) > 5] 
     atom_is_aromatic = [a.GetIsAromatic() for a in atoms]
     atom_is_in_ring = [a.IsInRing() for a in atoms]
 
-    # Filter out mappings with single atoms in beads
+    # Filter out mappings with single atoms or disconnected beads
     tmp_list = []
     for mapping in mappings:
         if single_atom_in_mapping(mapping):
+            continue
+        if not all(_bead_is_connected(bead, ha_adj) for bead in mapping):
             continue
         tmp_list.append(mapping)
     mappings = tmp_list
