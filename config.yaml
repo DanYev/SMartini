@@ -100,7 +100,7 @@ alpha_min: 0.02                     # Min allowed relative change for bonded upd
 # Adaptive cyclic bonded fitting
 fit_max_cycles: 5                  # Max number of adaptive fitting cycles (n_max)
 fit_steps_per_cycle: 2              # CG MD + update fits per cycle
-fit_w1_tol: 0.04                    # Early-stop threshold on max(av_bond, av_angle, av_dih) W1
+fit_w1_tol: 0.03                    # Early-stop threshold on max(av_bond, av_angle, av_dih) W1
 fit_lock_w1: 0.025                  # Per-term W1 <= this locks the potential (gain = 0)
 fit_bad_w1: 0.20                    # Per-term W1 >= this reaches fit_bad_boost_max
 fit_bad_boost_max: 2.5              # Max gain multiplier for bad potentials
