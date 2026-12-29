@@ -166,6 +166,7 @@ class SMConfig:
     fit_bad_w1: float = 0.20  # Per-term W1 >= this reaches fit_bad_boost_max
     fit_bad_boost_max: float = 2.5  # Max gain multiplier for bad potentials
     fit_min_improve: float = 0.002  # Minimum max_mean_w1 drop to count a cycle as improved
+    fit_spike_tol: float = 0.05  # Abort cycle and revert if max_mean_w1 jumps above best + this
     fit_cg_nsteps: int = 200000  # Default CG MD steps per fit step
     fit_first_dt: float = 0.005  # Initial / crash-fallback CG MD timestep in ps
 

@@ -243,6 +243,7 @@ class AdaptiveFitController:
         step_metrics: list[dict[str, Any]],
         step_diags: list[dict[str, dict[Any, tuple[float, float]]]],
         md_failed: bool = False,
+        spiked: bool = False,
     ) -> Tuple[bool, str, str]:
         """Evaluate one cycle and adapt ``self.params`` for the next cycle.
 
@@ -261,7 +262,7 @@ class AdaptiveFitController:
             end_metrics = start_metrics
             end_score = float("inf")
 
-        improved = (not md_failed) and (cycle_best_score < self.best_score - self.min_improve)
+        improved = (not md_failed) and (not spiked) and (cycle_best_score < self.best_score - self.min_improve)
         worst = _worst_group(end_metrics if (not md_failed and step_metrics) else start_metrics) or "angle"
 
         if improved:
@@ -297,6 +298,18 @@ class AdaptiveFitController:
             self.params.focus_group = None
             diagnosis = "md_crash"
             action = "crash_damp"
+            self.tried_actions_on_best.add(action)
+            self.last_action = action
+            return False, diagnosis, action
+
+        if spiked:
+            self._set_alpha(worst, self._get_alpha(worst) * 0.5)
+            self._scale_k_damp(worst, 0.65)
+            self.params.bad_boost_max = float(max(1.3, self.params.bad_boost_max * 0.8))
+            if worst == "dihedral":
+                self.params.dihedral_smooth_sigma = float(max(1.0, self.params.dihedral_smooth_sigma + 0.5))
+            diagnosis = "w1_spike"
+            action = f"spike_damp_{worst}"
             self.tried_actions_on_best.add(action)
             self.last_action = action
             return False, diagnosis, action
@@ -505,6 +518,7 @@ def run_smart_fitting(
     steps_per_cycle: Optional[int] = None,
     w1_tol: Optional[float] = None,
     first_dt: Optional[float] = None,
+    spike_tol: Optional[float] = None,
     make_plots: bool = False,
     wdir: Optional[Path] = None,
     mol_dir: Optional[Path] = None,
@@ -521,6 +535,7 @@ def run_smart_fitting(
     steps_per_cycle_val = int(CFG.fit_steps_per_cycle if steps_per_cycle is None else steps_per_cycle)
     w1_tol_val = float(CFG.fit_w1_tol if w1_tol is None else w1_tol)
     first_dt_val = float(CFG.fit_first_dt if first_dt is None else first_dt)
+    spike_tol_val = float(CFG.fit_spike_tol if spike_tol is None else spike_tol)
 
     wdir_path = Path(CFG.wdir if wdir is None else wdir)
     mol_dir_path = Path(CFG.mol_dir if mol_dir is None else mol_dir)
@@ -649,6 +664,7 @@ def run_smart_fitting(
                 step_metrics_list: list[dict[str, Any]] = []
                 step_diags_list: list[dict[str, dict[Any, tuple[float, float]]]] = []
                 md_failed = False
+                spiked = False
 
                 logger.info(
                     "[%s] Cycle %d/%d | start max_W1=%.5f | params=%s",
@@ -718,6 +734,14 @@ def run_smart_fitting(
                         )
                         break
 
+                    if cand_score > best_score + spike_tol_val:
+                        logger.warning(
+                            "[%s] W1 spiked: %.5f > best %.5f + %.5f; aborting cycle and reverting",
+                            mol_name, cand_score, best_score, spike_tol_val,
+                        )
+                        spiked = True
+                        break
+
                 if converged:
                     improved = True
                     diagnosis = "converged"
@@ -728,12 +752,13 @@ def run_smart_fitting(
                         step_metrics=step_metrics_list,
                         step_diags=step_diags_list,
                         md_failed=md_failed,
+                        spiked=spiked,
                     )
                     logger.info(
                         "[%s] Cycle %d verdict: improved=%s | diagnosis=%s | action=%s | best_max_W1=%.5f",
                         mol_name, cycle, improved, diagnosis, action, best_score,
                     )
-                    if (not improved) or md_failed or diagnosis == "improved_with_overshoot":
+                    if (not improved) or md_failed or spiked or diagnosis == "improved_with_overshoot":
                         current_topo = copy.deepcopy(best_topo)
                         current_cg = best_cg
                         current_metrics = best_metrics
@@ -748,6 +773,7 @@ def run_smart_fitting(
                     "params_after": _params_snapshot(controller.params),
                     "steps": step_records,
                     "md_failed": md_failed,
+                    "spiked": spiked,
                     "improved": improved,
                     "diagnosis": diagnosis,
                     "action": action,

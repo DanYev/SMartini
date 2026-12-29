@@ -53,7 +53,7 @@ class FitParams:
     bad_boost_max: float = 2.5
     alpha_cap_bond: float = 0.80
     alpha_cap_angle: float = 0.80
-    alpha_cap_dihedral: float = 0.60
+    alpha_cap_dihedral: float = 0.35
     focus_group: Optional[str] = None
     dihedral_smooth_sigma: float = 0.0
 

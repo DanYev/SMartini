@@ -326,3 +326,75 @@ def test_run_smart_fitting_early_stop_and_revert(tmp_path: Path, monkeypatch):
     assert "Converged at cycle 1" not in second_log_text  # overwritten on new run
     assert (rundir / "samples.xtc").read_bytes() == b"best_init"
     assert not (rundir / ".best_cg").exists()
+
+
+def test_run_smart_fitting_aborts_and_reverts_on_w1_spike(tmp_path: Path, monkeypatch):
+    mod7 = _load_pipeline_module("7_fit_bonded.py", "pipeline_step7_spike_test")
+    rng = np.random.default_rng(17)
+
+    wdir = tmp_path / "MOL"
+    rundir = wdir / "cg_md" / "mdrun"
+    rundir.mkdir(parents=True)
+    (rundir / "samples.xtc").write_bytes(b"init")
+    (rundir / "topology.pdb").write_text("init\n", encoding="utf-8")
+
+    aa_b = rng.normal(0.25, 0.01, size=200)
+    aa_a = rng.normal(120.0, 5.0, size=200)
+    aa_ic = {(0, 1, "constraint"): aa_b, (0, 1, 2, "angle"): aa_a}
+    with open(wdir / "internal_coords.pkl", "wb") as fh:
+        pickle.dump(aa_ic, fh)
+
+    class FakeTopo:
+        def __init__(self):
+            self.bonds = [[0, 1, 1, 0.25, 5000.0, ""]]
+            self.constraints = []
+            self.angles = [[0, 1, 2, 1, 100.0, 50.0, ""]]
+            self.dihedrals = []
+
+        def to_itp(self, out_file):
+            Path(out_file).write_text(f"angle={self.angles[0][4]:.4f}\n", encoding="utf-8")
+
+    monkeypatch.setattr(mod7.smartini.topology, "read_itp", lambda _p: FakeTopo())
+
+    md_calls = {"n": 0}
+    init_angle = rng.normal(100.0, 5.0, size=200)
+    spiked_angle = rng.normal(40.0, 5.0, size=200)  # huge W1 jump
+
+    def spike_md(nsteps, dt, reuse_setup):
+        md_calls["n"] += 1
+        if not reuse_setup:
+            (rundir / "samples.xtc").write_bytes(b"best_init")
+        else:
+            (rundir / "samples.xtc").write_bytes(b"spiked_run")
+
+    def spike_load_cg(_topo):
+        if md_calls["n"] == 1:
+            return {(0, 1, "bond"): aa_b, (0, 1, 2, "angle"): init_angle}
+        return {(0, 1, "bond"): aa_b, (0, 1, 2, "angle"): spiked_angle}
+
+    summary = mod7.run_smart_fitting(
+        nsteps=1000,
+        max_cycles=1,
+        steps_per_cycle=2,
+        w1_tol=0.05,
+        first_dt=0.005,
+        spike_tol=0.05,
+        wdir=wdir,
+        mol_dir=wdir,
+        cg_dir=wdir / "cg_md",
+        molname="MOL",
+        cg_runname="mdrun",
+        run_md_fn=spike_md,
+        load_cg_fn=spike_load_cg,
+    )
+    # 1 initial MD + only 1 step in cycle 1 (step 2 skipped due to spike abort)
+    assert md_calls["n"] == 2
+    c1 = summary["cycles"][0]
+    assert c1["spiked"] is True
+    assert c1["diagnosis"] == "w1_spike"
+    assert c1["action"] == "spike_damp_angle"
+    assert c1["params_after"]["alpha_angle"] < c1["params_before"]["alpha_angle"]
+    assert c1["params_after"]["bad_boost_max"] < c1["params_before"]["bad_boost_max"]
+    assert (rundir / "samples.xtc").read_bytes() == b"best_init"
+    assert (wdir / "MOL.itp").read_text(encoding="utf-8") == "angle=100.0000\n"
+    assert not (rundir / ".best_cg").exists()

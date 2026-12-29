@@ -105,5 +105,6 @@ fit_lock_w1: 0.025                  # Per-term W1 <= this locks the potential (g
 fit_bad_w1: 0.20                    # Per-term W1 >= this reaches fit_bad_boost_max
 fit_bad_boost_max: 2.5              # Max gain multiplier for bad potentials
 fit_min_improve: 0.002              # Minimum max_mean_w1 drop to count a cycle as improved
+fit_spike_tol: 0.05                 # Abort cycle and revert if max_mean_w1 jumps above best + this
 fit_cg_nsteps: 200000               # Default CG MD steps per fit step
 fit_first_dt: 0.005                 # Initial / crash-fallback CG MD timestep in ps

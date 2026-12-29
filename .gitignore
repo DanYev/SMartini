@@ -90,6 +90,8 @@ slurm*.err
 **/aa_md*/
 **/cg_md*/
 
+smartini/gnn_models/*
+!smartini/gnn_models/delta_s4/
 smartini/gnn_models/*/history.csv
 smartini/gnn_models/*/val_predictions.csv
 smartini/gnn_models/*/plots/
