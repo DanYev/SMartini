@@ -47,9 +47,11 @@ git clone https://github.com/DanYev/SMartini
 cd SMartini
 conda env create --file environment.yml
 conda activate smartini
-pip install -e .
+pip install --no-build-isolation --no-deps .
 ```
-GROMACS is needed for CGMD refinement loop.
+For an editable (development) install, use `pip install --no-build-isolation --no-deps -e .` instead.
+
+GROMACS is needed for the CGMD refinement loop.
 
 ## How it works
 

@@ -56,7 +56,7 @@ aa_selection: "resname UNK"
 aa_gamma: 1.0                      # Friction coefficient (1/picosecond)
 aa_pressure_bar: 1.0               # Pressure in bar
 aa_timestep_fs: 2.0                # Timestep in femtoseconds
-aa_total_steps: 1000000           # Total MD steps (1e7 = 20 ns with a 2 fs timestep)
+aa_total_steps: 1000000            # Total MD steps (1e7 = 20 ns with a 2 fs timestep)
 aa_trj_nout: 10000                 # Trajectory output frequency (frames every N steps) (20 ps with 10000 and dt=2)
 aa_log_nout: 10000                 # Log output frequency (every N steps)
 aa_chk_nout: 100000                # Checkpoint output frequency (every N steps)
@@ -91,9 +91,21 @@ ill_defined_angle_cutoff: 160.0     # Will use type 11 dihedrals if one of the b
 type9_max_n: 6                      # Max number of harmonics for type 9 dihedrals
 use_type11_for_linear: true         # Whether to use type 11 dihedrals for linear angles
 scale_by_sin3_for_type11: false     # Keep false: dividing by sin^3 blows up k_phi on >150 deg angles at 10 fs
+scale_shared_dihedrals: false     # Divide initial dihedral k and IBI alpha by number of torsions sharing central bond (j,k)
 # Histograms
 nbins: 120
 min_prob: 1.0e-12
 # Refinement guardrails
 alpha_max: 0.20                     # Max allowed relative change for bonded update iteration - Increase if convergence is too slow
 alpha_min: 0.02                     # Min allowed relative change for bonded update iteration - Increase if convergence is too slow
+# Adaptive cyclic bonded fitting
+fit_max_cycles: 5                  # Max number of adaptive fitting cycles (n_max)
+fit_steps_per_cycle: 2              # CG MD + update fits per cycle
+fit_w1_tol: 0.03                    # Early-stop threshold on max(av_bond, av_angle, av_dih) W1
+fit_lock_w1: 0.025                  # Per-term W1 <= this locks the potential (gain = 0)
+fit_bad_w1: 0.20                    # Per-term W1 >= this reaches fit_bad_boost_max
+fit_bad_boost_max: 2.5              # Max gain multiplier for bad potentials
+fit_min_improve: 0.002              # Minimum max_mean_w1 drop to count a cycle as improved
+fit_spike_tol: 0.05                 # Abort cycle and revert if max_mean_w1 jumps above best + this
+fit_cg_nsteps: 200000               # Default CG MD steps per fit step
+fit_first_dt: 0.005                 # Initial / crash-fallback CG MD timestep in ps

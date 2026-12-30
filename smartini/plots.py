@@ -10,7 +10,6 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from .lpmath import (
-    boltzmann_inversion_bond,
     wrap_to_180,
     gmm_pdf_1d,
     circular_mean,
@@ -721,7 +720,7 @@ def _plot_bonds_overlay(bonds_aa, bonds_cg, topo, output_file):
 
     _add_overlay_legend(fig, include_itp=True)
     plt.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
-    _save_or_show(output_file, "bonds")
+    _save_or_show(output_file, "b")
 
 
 def _plot_angles_overlay(angles_aa, angles_cg, topo, output_file):
@@ -808,7 +807,7 @@ def _plot_angles_overlay(angles_aa, angles_cg, topo, output_file):
 
     _add_overlay_legend(fig, include_itp=True)
     plt.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
-    _save_or_show(output_file, "angles")
+    _save_or_show(output_file, "a")
 
 
 def _plot_dihedrals_overlay(dihedrals_aa, dihedrals_cg, topo, output_file):
@@ -873,7 +872,7 @@ def _plot_dihedrals_overlay(dihedrals_aa, dihedrals_cg, topo, output_file):
 
     _add_overlay_legend(fig, include_itp=False)
     plt.tight_layout(rect=(0.0, 0.0, 1.0, 0.95))
-    _save_or_show(output_file, "dihedrals")
+    _save_or_show(output_file, "d")
 
 
 def _common_bins(aa_vals, cg_vals, bins=HIST_BINS_LINEAR):

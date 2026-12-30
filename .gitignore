@@ -21,6 +21,7 @@ aa*.png
 !doc/fig_runtime_scaling.png
 !doc/preprint.pdf
 !doc/suppinfo.pdf
+!doc/bonded_distributions.pdf
 
 # ---- Python ----
 __pycache__/
@@ -90,6 +91,8 @@ slurm*.err
 **/aa_md*/
 **/cg_md*/
 
+smartini/gnn_models/*
+!smartini/gnn_models/delta_s4/
 smartini/gnn_models/*/history.csv
 smartini/gnn_models/*/val_predictions.csv
 smartini/gnn_models/*/plots/
@@ -104,7 +107,10 @@ mdout.mdp
 step*.pdb
 
 # ---- Independent local repos (pushed separately, untracked in main repo) ----
+local/
 metrics/
 misc/
+nuc/
 paper/
 training/
+doc/future_work.md

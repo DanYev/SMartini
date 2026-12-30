@@ -19,13 +19,13 @@ from smartini.lpmath import (
     calculate_internal_coordinates,
     boltzmann_inversion_bond,
     fit_type1_angle,
-    fit_type2_angle,
     fit_type10_angle,
     fit_type9_dihedral,
     fit_type11_dihedral,
     lincs_spectral_radius,
     reb_min_k,
     harmonic_angle_reaches_linearity,
+    compute_shared_dihedral_counts,
 )
 from smartini.plots import plot_internal_coordinates
 
@@ -410,8 +410,15 @@ def boltzmann_invert_ill_defined_dihedrals(topo, internal_coords, ):
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
+    shared_counts = (
+        compute_shared_dihedral_counts(dihedrals_by_key.keys(), getattr(updated_topo, "ringbeads", None))
+        if CFG.scale_shared_dihedrals
+        else {}
+    )
+
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
+        n_shared = shared_counts.get((i, j, k, l), 1) if CFG.scale_shared_dihedrals else 1
         dih_type = existing_terms[0][4] 
         if dih_type == 9:  
             new_dihedrals.extend(existing_terms)
@@ -542,8 +549,15 @@ def boltzmann_invert_dihedrals(topo,
         key = (int(d[0]), int(d[1]), int(d[2]), int(d[3]))
         dihedrals_by_key.setdefault(key, []).append(d)
 
+    shared_counts = (
+        compute_shared_dihedral_counts(dihedrals_by_key.keys(), getattr(updated_topo, "ringbeads", None))
+        if CFG.scale_shared_dihedrals
+        else {}
+    )
+
     new_dihedrals = []
     for (i, j, k, l), existing_terms in dihedrals_by_key.items():
+        n_shared = shared_counts.get((i, j, k, l), 1) if CFG.scale_shared_dihedrals else 1
         data = internal_coords.get((i, j, k, l, "dihedral"))
 
         if data is None:
@@ -601,8 +615,12 @@ def boltzmann_invert_dihedrals(topo,
             )
             theta_1 = np.radians(90.0 if a1 is None else a1)
             theta_2 = np.radians(90.0 if a2 is None else a2)
-            scale = max(np.sin(theta_1) ** 3 * np.sin(theta_2) ** 3, 0.1)
-            kphi /= scale
+            sin3_prod = float((np.sin(theta_1) ** 3) * (np.sin(theta_2) ** 3))
+            if CFG.scale_by_sin3_for_type11:
+                kphi /= max(sin3_prod, 0.1)
+            if n_shared > 1 and (CFG.scale_by_sin3_for_type11 or sin3_prod >= 0.25):
+                kphi /= float(n_shared)
+            kphi = float(np.clip(kphi, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append([i, j, k, l, 11, kphi, a[0], a[1], a[2], a[3], a[4], comment])
             fit_cache["dihedrals"][(i, j, k, l, "dihedral")] = {"density": list(map(float, density))}
             continue
@@ -617,8 +635,10 @@ def boltzmann_invert_dihedrals(topo,
         )
 
         for mult, k_term, phi0 in fit_terms9:
+            k_scaled = float(k_term) / float(n_shared) if n_shared > 1 else float(k_term)
+            k_scaled = float(np.clip(k_scaled, CFG.dihedral_k_lower, CFG.dihedral_k_upper))
             new_dihedrals.append(
-                [i, j, k, l, 9, float(phi0), float(k_term), int(mult), comment]
+                [i, j, k, l, 9, float(phi0), k_scaled, int(mult), comment]
             )
         density_out = density9
         fit_cache["dihedrals"][(i, j, k, l, "dihedral")] = {"density": list(map(float, density_out))}
@@ -870,14 +890,24 @@ if __name__ == "__main__":
     topo = smartini.topology.read_itp(str(in_itp))
 
     pickle_file = wdir / "internal_coords.pkl"
-    if pickle_file.exists():
+    aa_dir = CFG.aa_dir
+    aa_pdb = aa_dir / "topology.pdb"
+    aa_xtc = aa_dir / "samples.xtc"
+    cache_fresh = pickle_file.exists()
+    if cache_fresh:
+        cache_mtime = pickle_file.stat().st_mtime
+        if aa_xtc.exists() and aa_xtc.stat().st_mtime > cache_mtime:
+            logger.info("Stale cache %s (older than %s); recomputing.", pickle_file, aa_xtc)
+            cache_fresh = False
+        elif in_itp.exists() and in_itp.stat().st_mtime > cache_mtime:
+            logger.info("Stale cache %s (older than %s); recomputing.", pickle_file, in_itp)
+            cache_fresh = False
+
+    if cache_fresh:
         logger.info("Loading internal coordinates from %s", pickle_file)
         with open(pickle_file, "rb") as f:
             internal_coords = pickle.load(f)
     else:
-        aa_dir = CFG.aa_dir
-        aa_pdb = aa_dir / "topology.pdb"
-        aa_xtc = aa_dir / "samples.xtc"
         logger.info("Reading AA trajectory from %s", aa_dir)
         aa_traj = read_cog_trajectory(aa_pdb, aa_xtc, topo.aa_mapping, 
             selection=CFG.aa_selection, stop=2000)

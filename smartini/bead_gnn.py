@@ -34,8 +34,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from rdkit import Chem
-from rdkit.Chem import rdMolDescriptors
+try:
+    from rdkit import Chem
+    from rdkit.Chem import rdMolDescriptors
+except ImportError:
+    Chem = rdMolDescriptors = None  # type: ignore[assignment]
 
 from .nonbonded import read_delta_f_types
 
@@ -61,13 +64,17 @@ ALLOWED_ELEMENTS = [6, 7, 8, 9, 15, 16, 17, 35, 53]  # C, N, O, F, P, S, Cl, Br,
 HALOGEN_NUMS = {9, 17, 35, 53}
 HETERO_NUMS = {7, 8, 15, 16}
 
-HYBRIDIZATIONS = [
-    Chem.rdchem.HybridizationType.SP,
-    Chem.rdchem.HybridizationType.SP2,
-    Chem.rdchem.HybridizationType.SP3,
-    Chem.rdchem.HybridizationType.SP3D,
-    Chem.rdchem.HybridizationType.SP3D2,
-]
+HYBRIDIZATIONS = (
+    [
+        Chem.rdchem.HybridizationType.SP,
+        Chem.rdchem.HybridizationType.SP2,
+        Chem.rdchem.HybridizationType.SP3,
+        Chem.rdchem.HybridizationType.SP3D,
+        Chem.rdchem.HybridizationType.SP3D2,
+    ]
+    if Chem is not None
+    else []
+)
 
 ATOM_FEAT_DIM = 36
 AA_EDGE_DIM = 7
@@ -608,6 +615,8 @@ class BeadOptimizerGNN(nn.Module):
         head_type: str = "discrete",
         max_delta: float = 12.0,
         init_bias: float = 3.0,
+        use_global_context: bool = False,
+        delta_constrain: bool = False,
     ) -> None:
         super().__init__()
         if head_type not in ("discrete", "delta"):
@@ -615,6 +624,8 @@ class BeadOptimizerGNN(nn.Module):
         self.head_type = head_type
         self.max_delta = float(max_delta)
         self.init_bias = float(init_bias)
+        self.use_global_context = bool(use_global_context)
+        self.delta_constrain = bool(delta_constrain)
 
         self.register_buffer("bead_delta_f", torch.tensor(BEAD_DELTA_F_NP, dtype=torch.float32))
 
@@ -638,6 +649,18 @@ class BeadOptimizerGNN(nn.Module):
         self.cg_mpnn = nn.ModuleList(
             [MPNNLayer(hidden_dim, cg_edge_dim, dropout=dropout) for _ in range(cg_layers)]
         )
+
+        if self.use_global_context:
+            self.global_fuse = nn.Sequential(
+                nn.Linear(hidden_dim * 3, hidden_dim),
+                nn.SiLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden_dim, hidden_dim),
+            )
+            self.global_norm = nn.LayerNorm(hidden_dim)
+        else:
+            self.global_fuse = None
+            self.global_norm = None
 
         if head_type == "discrete":
             self.head = nn.Sequential(
@@ -690,6 +713,17 @@ class BeadOptimizerGNN(nn.Module):
         for layer in self.cg_mpnn:
             hb = layer(hb, cg_ei, cg_ea)
 
+        if self.use_global_context and self.global_fuse is not None and self.global_norm is not None:
+            mol_sum = torch.zeros((num_mols, hb.size(-1)), dtype=hb.dtype, device=hb.device)
+            mol_sum.index_add_(0, b2m, hb)
+            mol_cnt = torch.zeros((num_mols, 1), dtype=hb.dtype, device=hb.device)
+            mol_cnt.index_add_(0, b2m, torch.ones((num_beads, 1), dtype=hb.dtype, device=hb.device))
+            mol_cnt_safe = mol_cnt.clamp(min=1.0)
+            mol_mean = mol_sum / mol_cnt_safe
+            mol_sum_norm = mol_sum / torch.sqrt(mol_cnt_safe)
+            g_in = torch.cat([hb, mol_mean[b2m], mol_sum_norm[b2m]], dim=-1)
+            hb = self.global_norm(hb + self.global_fuse(g_in))
+
         init_dg_bead = self.bead_delta_f[init_idx]
 
         if self.head_type == "discrete":
@@ -708,12 +742,28 @@ class BeadOptimizerGNN(nn.Module):
             probs = p_soft
         else:
             delta = self.max_delta * torch.tanh(self.head(hb).squeeze(-1))
-            train_dg_bead = init_dg_bead + delta
-            dists = torch.abs(self.bead_delta_f.unsqueeze(0) - train_dg_bead.unsqueeze(-1))
-            dists = dists.masked_fill(~valid_mask, 1e9)
-            pred_idx = dists.argmin(dim=-1)
-            pred_dg_bead = self.bead_delta_f[pred_idx]
-            probs = None
+            raw_dg = init_dg_bead + delta
+            if self.delta_constrain:
+                bf = self.bead_delta_f.unsqueeze(0)
+                min_valid = bf.masked_fill(~valid_mask, 1e9).min(dim=-1).values
+                max_valid = bf.masked_fill(~valid_mask, -1e9).max(dim=-1).values
+                clamped_dg = torch.max(torch.min(raw_dg, max_valid), min_valid)
+                dists = torch.abs(bf - clamped_dg.unsqueeze(-1)).masked_fill(~valid_mask, 1e9)
+                pred_idx = dists.argmin(dim=-1)
+                pred_dg_bead = self.bead_delta_f[pred_idx]
+                eff_tau = max(float(tau), 0.15)
+                w = F.softmax(-dists / eff_tau, dim=-1)
+                soft_dg = (w * bf).sum(dim=-1)
+                # Straight-Through snapping: forward sees exact valid Martini bead energy
+                train_dg_bead = pred_dg_bead + (soft_dg - soft_dg.detach())
+                probs = w
+            else:
+                train_dg_bead = raw_dg
+                dists = torch.abs(self.bead_delta_f.unsqueeze(0) - train_dg_bead.unsqueeze(-1))
+                dists = dists.masked_fill(~valid_mask, 1e9)
+                pred_idx = dists.argmin(dim=-1)
+                pred_dg_bead = self.bead_delta_f[pred_idx]
+                probs = None
             masked_logits = None
 
         train_dg_mol = torch.zeros(num_mols, dtype=train_dg_bead.dtype, device=train_dg_bead.device)
@@ -737,6 +787,57 @@ class BeadOptimizerGNN(nn.Module):
         return out
 
 
+class BeadOptimizerEnsemble(nn.Module):
+    """Inference wrapper averaging multiple ``BeadOptimizerGNN`` checkpoints."""
+
+    def __init__(self, models: list[BeadOptimizerGNN]) -> None:
+        super().__init__()
+        if not models:
+            raise ValueError("BeadOptimizerEnsemble requires at least one model.")
+        self.models = nn.ModuleList(models)
+        self.head_type = models[0].head_type
+        self.register_buffer("bead_delta_f", models[0].bead_delta_f.clone())
+
+    def forward(
+        self,
+        batch: dict[str, Any],
+        valid_mask: torch.Tensor,
+        tau: float = 0.5,
+    ) -> dict[str, torch.Tensor]:
+        init_idx = batch["init_bead_idx"]
+        b2m = batch["bead_to_mol"]
+        num_mols = int(batch["num_mols"])
+        init_dg_bead = self.bead_delta_f[init_idx]
+
+        outs = [m(batch, valid_mask, tau=tau) for m in self.models]
+        if self.head_type == "discrete":
+            avg_probs = torch.stack([o["probs"] for o in outs], dim=0).mean(dim=0)
+            avg_probs = avg_probs.masked_fill(~valid_mask, -1.0)
+            pred_idx = avg_probs.argmax(dim=-1)
+            pred_dg_bead = self.bead_delta_f[pred_idx]
+            train_dg_bead = pred_dg_bead
+        else:
+            avg_dg = torch.stack([o["train_dg_bead"] for o in outs], dim=0).mean(dim=0)
+            dists = torch.abs(self.bead_delta_f.unsqueeze(0) - avg_dg.unsqueeze(-1))
+            dists = dists.masked_fill(~valid_mask, 1e9)
+            pred_idx = dists.argmin(dim=-1)
+            pred_dg_bead = self.bead_delta_f[pred_idx]
+            train_dg_bead = avg_dg
+
+        train_dg_mol = torch.zeros(num_mols, dtype=train_dg_bead.dtype, device=train_dg_bead.device)
+        train_dg_mol.index_add_(0, b2m, train_dg_bead)
+        pred_dg_mol = torch.zeros(num_mols, dtype=pred_dg_bead.dtype, device=pred_dg_bead.device)
+        pred_dg_mol.index_add_(0, b2m, pred_dg_bead)
+        return {
+            "init_dg_bead": init_dg_bead,
+            "train_dg_bead": train_dg_bead,
+            "train_dg_mol": train_dg_mol,
+            "pred_idx": pred_idx,
+            "pred_dg_bead": pred_dg_bead,
+            "pred_dg_mol": pred_dg_mol,
+        }
+
+
 # =============================================================================
 # 5. Cached Inference Helpers & Named Model Selection (used by CG_molecule)
 # =============================================================================
@@ -752,14 +853,15 @@ def is_gnn_enabled(model_spec: Optional[str | Path]) -> bool:
 
 
 def list_available_models() -> list[dict[str, Any]]:
-    """Discover trained bead-optimizer GNN checkpoints in ``smartini/gnn_models/`` and ``cgmd_params/``."""
+    """Discover trained bead-optimizer GNN checkpoints in ``smartini/gnn_models/``, ``training/gnn_models/``, and ``cgmd_params/``."""
     pkg_dir = Path(__file__).resolve().parent
+    repo_root = pkg_dir.parent
     candidates: list[tuple[str, Path]] = []
 
-    models_dir = pkg_dir / "gnn_models"
-    if models_dir.is_dir():
-        for ckpt in sorted(models_dir.glob("*/best_model.pt")):
-            candidates.append((ckpt.parent.name, ckpt.resolve()))
+    for models_dir in (pkg_dir / "gnn_models", repo_root / "training" / "gnn_models"):
+        if models_dir.is_dir():
+            for ckpt in sorted(models_dir.glob("*/best_model.pt")):
+                candidates.append((ckpt.parent.name, ckpt.resolve()))
 
     params_dir = pkg_dir / "cgmd_params"
     if params_dir.is_dir():
@@ -799,7 +901,8 @@ def resolve_model_path(model_path: str | Path) -> Path:
       1. Exact file path (absolute, repo-root-relative, or CWD-relative)
       2. Directory containing ``best_model.pt`` (e.g. ``smartini/gnn_models/delta_s4``)
       3. Named model ``smartini/gnn_models/<name>/best_model.pt``
-      4. Bundled ``smartini/cgmd_params/<name>`` (or ``<name>.pt`` / ``<name>/best_model.pt``)
+      4. Named model ``training/gnn_models/<name>/best_model.pt``
+      5. Bundled ``smartini/cgmd_params/<name>`` (or ``<name>.pt`` / ``<name>/best_model.pt``)
     """
     p = Path(model_path)
     repo_root = Path(__file__).resolve().parent.parent
@@ -823,6 +926,7 @@ def resolve_model_path(model_path: str | Path) -> Path:
         repo_root / p,
         p,
         pkg_dir / "gnn_models" / p,
+        repo_root / "training" / "gnn_models" / p,
         params_dir / p,
         params_dir / f"{p}.pt",
     ):
@@ -839,24 +943,41 @@ def resolve_model_path(model_path: str | Path) -> Path:
 def load_bead_gnn(
     checkpoint_path: str,
     device: str = "cpu",
-) -> tuple[BeadOptimizerGNN, dict[str, Any]]:
-    """Load and cache a trained ``BeadOptimizerGNN`` checkpoint for inference."""
+) -> tuple[nn.Module, dict[str, Any]]:
+    """Load and cache a trained ``BeadOptimizerGNN`` (or ensemble) checkpoint."""
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
     saved_args: dict[str, Any] = dict(ckpt.get("args") or {})
     fdims: dict[str, int] = dict(ckpt.get("feature_dims") or {})
 
-    model = BeadOptimizerGNN(
-        atom_dim=int(fdims.get("atom_dim", ATOM_FEAT_DIM)),
-        aa_edge_dim=int(fdims.get("aa_edge_dim", AA_EDGE_DIM)),
-        bead_static_dim=int(fdims.get("bead_static_dim", BEAD_STATIC_DIM)),
-        cg_edge_dim=int(fdims.get("cg_edge_dim", CG_EDGE_DIM)),
-        hidden_dim=int(saved_args.get("hidden_dim", 96)),
-        aa_layers=int(saved_args.get("aa_layers", 3)),
-        cg_layers=int(saved_args.get("cg_layers", 2)),
-        dropout=float(saved_args.get("dropout", 0.1)),
-        head_type=str(saved_args.get("head", "discrete")),
-        max_delta=float(saved_args.get("max_delta", 12.0)),
-    )
+    def _build_one() -> BeadOptimizerGNN:
+        return BeadOptimizerGNN(
+            atom_dim=int(fdims.get("atom_dim", ATOM_FEAT_DIM)),
+            aa_edge_dim=int(fdims.get("aa_edge_dim", AA_EDGE_DIM)),
+            bead_static_dim=int(fdims.get("bead_static_dim", BEAD_STATIC_DIM)),
+            cg_edge_dim=int(fdims.get("cg_edge_dim", CG_EDGE_DIM)),
+            hidden_dim=int(saved_args.get("hidden_dim", 96)),
+            aa_layers=int(saved_args.get("aa_layers", 3)),
+            cg_layers=int(saved_args.get("cg_layers", 2)),
+            dropout=float(saved_args.get("dropout", 0.1)),
+            head_type=str(saved_args.get("head", "discrete")),
+            max_delta=float(saved_args.get("max_delta", 12.0)),
+            use_global_context=bool(saved_args.get("use_global_context", False)),
+            delta_constrain=bool(saved_args.get("delta_constrain", False)),
+        )
+
+    if "ensemble_state_dicts" in ckpt:
+        models = []
+        for sd in ckpt["ensemble_state_dicts"]:
+            m = _build_one()
+            m.load_state_dict(sd)
+            m.to(device)
+            m.eval()
+            models.append(m)
+        ens = BeadOptimizerEnsemble(models).to(device)
+        ens.eval()
+        return ens, saved_args
+
+    model = _build_one()
     model.load_state_dict(ckpt["state_dict"])
     model.to(device)
     model.eval()
