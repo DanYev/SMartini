@@ -110,6 +110,7 @@ step*.pdb
 local/
 metrics/
 misc/
+molecules/
 nuc/
 paper/
 training/

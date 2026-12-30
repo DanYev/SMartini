@@ -38,6 +38,7 @@ from openmmforcefields.generators import SMIRNOFFTemplateGenerator
 import smartini
 from smartini.config import CFG
 from smartini.io import assign_ligand_partial_charges, ensure_ligand_sdf
+from smartini.topology import itp_has_bonded_terms
 
 logger = logging.getLogger(__name__)
 smartini.setup_logging(level=logging.INFO)
@@ -233,9 +234,24 @@ def trjconv(start: int = 0, stop: int | None = None, step: int = 1, fit: bool = 
     logger.info("Done!")
 
 
+def should_skip_aa_md(mol_dir: Path, molname: str) -> bool:
+    """Return True if ``<molname>_initial.itp`` exists and defines no bonded terms."""
+    initial_itp = Path(mol_dir) / f"{molname}_initial.itp"
+    return initial_itp.is_file() and not itp_has_bonded_terms(initial_itp)
+
+
 if __name__ == "__main__":
     setup_only = "--setup-only" in sys.argv[1:]
     md_only = "--md-only" in sys.argv[1:]
+    force = "--force" in sys.argv[1:]
+    if not force and should_skip_aa_md(CFG.mol_dir, CFG.molname):
+        logger.info(
+            "Molecule '%s' has no bonded potentials in %s; skipping AA MD. "
+            "(Pass --force to run anyway.)",
+            CFG.molname,
+            CFG.mol_dir / f"{CFG.molname}_initial.itp",
+        )
+        sys.exit(0)
     if not md_only:
         process_to_ff()
     if not setup_only:

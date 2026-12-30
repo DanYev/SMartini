@@ -15,6 +15,7 @@ Date: YYYY-MM-DD
 
 import logging
 import os
+import signal
 import subprocess as sp
 import shutil
 import time
@@ -22,7 +23,7 @@ import tracemalloc
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional, Sequence
 
 def get_logger(name="smartini"):
     """Get the configured logger instance.
@@ -182,35 +183,186 @@ def _kwargs_to_str(hyphen="-", **kwargs):
     return " ".join([f"{hyphen}{key} {value}" for key, value in kwargs.items()])
 
 
+def _is_executable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+_GMX_RUNNABLE_CACHE: dict[tuple[str, int, int], bool] = {}
+
+
+def _gmx_env(resolved: str | Path) -> dict[str, str]:
+    run_env = os.environ.copy()
+    if Path(resolved).name == "gmx_mpi":
+        # OpenMPI builds without SLURM PMIx abort when SLURM/PMI vars are set
+        for key in list(run_env.keys()):
+            if key.startswith(("SLURM_", "PMI_", "PMIX_", "OMPI_", "PRTE_", "I_MPI_", "HYDRA_")):
+                run_env.pop(key, None)
+    return run_env
+
+
+def _is_runnable_gmx(path: Path) -> bool:
+    if not _is_executable(path):
+        return False
+    resolved = path.resolve()
+    try:
+        st = resolved.stat()
+    except OSError:
+        return False
+    cache_key = (str(resolved), st.st_mtime_ns, st.st_size)
+    if cache_key in _GMX_RUNNABLE_CACHE:
+        return _GMX_RUNNABLE_CACHE[cache_key]
+    try:
+        res = sp.run(
+            [str(resolved), "--version"],
+            env=_gmx_env(resolved),
+            stdout=sp.DEVNULL,
+            stderr=sp.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, sp.TimeoutExpired) as exc:
+        logger.warning("Skipping unusable GROMACS executable %s (%s)", resolved, exc)
+        _GMX_RUNNABLE_CACHE[cache_key] = False
+        return False
+    if res.returncode == 0:
+        _GMX_RUNNABLE_CACHE[cache_key] = True
+        return True
+    logger.warning(
+        "Skipping unusable GROMACS executable %s (exit code %s)",
+        resolved,
+        res.returncode,
+    )
+    _GMX_RUNNABLE_CACHE[cache_key] = False
+    return False
+
+
+def _default_gmx_search_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    for env_var, suffix in (
+        ("GMXBIN", ""),
+        ("GMXPREFIX", "bin"),
+        ("GROMACS_HOME", "bin"),
+        ("CONDA_PREFIX", "bin"),
+    ):
+        raw = os.environ.get(env_var)
+        if raw:
+            p = Path(raw).expanduser()
+            dirs.append(p / suffix if suffix else p)
+
+    dirs.extend(
+        [
+            Path("/usr/local/gromacs/bin"),
+            Path.home() / "gromacs" / "bin",
+            Path.home() / ".local" / "bin",
+        ]
+    )
+
+    for base_str, patterns in (
+        ("/opt", ("gromacs*/bin",)),
+        ("/packages/apps", ("gromacs*/bin", "gromacs*/*/bin")),
+        ("/packages/apps/spack", ("*/opt/spack/*/*/gromacs*/bin",)),
+    ):
+        base = Path(base_str)
+        if not base.is_dir():
+            continue
+        for pattern in patterns:
+            matches = sorted(base.glob(pattern), reverse=True)
+            dirs.extend(m for m in matches if m.is_dir())
+    return dirs
+
+
+def find_gmx(
+    gmx_callable: Optional[str] = None,
+    search_dirs: Optional[Sequence[Path]] = None,
+) -> Optional[str]:
+    """Search for a usable GROMACS executable (``gmx`` or ``gmx_mpi``).
+
+    Order of search:
+    1. Explicit ``gmx_callable`` (or ``SM_GMX`` / ``CFG.gmx_callable``), then
+       ``gmx`` and ``gmx_mpi`` as direct executable paths or on ``PATH``.
+    2. Environment bin dirs (``GMXBIN``, ``GMXPREFIX/bin``, ``GROMACS_HOME/bin``,
+       ``CONDA_PREFIX/bin``) and common install locations (or ``search_dirs``
+       when supplied).
+    """
+    if gmx_callable is None:
+        env_gmx = os.environ.get("SM_GMX", "").strip()
+        if env_gmx:
+            gmx_callable = env_gmx
+        else:
+            from .config import CFG
+
+            gmx_callable = CFG.gmx_callable
+
+    candidates: list[str] = []
+    for name in (gmx_callable, "gmx", "gmx_mpi"):
+        if name and name not in candidates:
+            candidates.append(name)
+
+    for cand in candidates:
+        cand_path = Path(cand).expanduser()
+        if cand_path.is_absolute() or os.sep in cand:
+            if _is_runnable_gmx(cand_path):
+                return str(cand_path.resolve())
+        else:
+            found = shutil.which(cand)
+            if found and _is_runnable_gmx(Path(found)):
+                return found
+
+    dirs = list(search_dirs) if search_dirs is not None else _default_gmx_search_dirs()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for exe_name in ("gmx", "gmx_mpi"):
+            exe = d / exe_name
+            if _is_runnable_gmx(exe):
+                return str(exe.resolve())
+    return None
+
+
+def format_gmx_not_found_message(gmx_callable: str = "gmx") -> str:
+    """Return an actionable error message when GROMACS cannot be located."""
+    return (
+        f"GROMACS executable ('{gmx_callable}', 'gmx', or 'gmx_mpi') was not found "
+        "on PATH or in common install locations.\n"
+        "Suggestions:\n"
+        "  1. Load an HPC module:  module avail gromacs && module load gromacs\n"
+        "  2. Source a local install:  source /path/to/gromacs/bin/GMXRC\n"
+        "  3. Install via conda:  conda install -c conda-forge gromacs\n"
+        "  4. Specify the binary explicitly with --gmx /path/to/gmx, "
+        "SM_GMX=/path/to/gmx, or gmx_callable in config.yaml / config.yml"
+    )
+
+
 def gmx(command, gmx_callable=None, **kwargs):
     """Execute a GROMACS command."""
     clinput = kwargs.pop("clinput", None)
     cltext = kwargs.pop("cltext", True)
 
-    if gmx_callable is None:
+    requested = gmx_callable
+    if requested is None:
         from .config import CFG
 
-        gmx_callable = CFG.gmx_callable
+        requested = os.environ.get("SM_GMX", "").strip() or CFG.gmx_callable
 
-    if shutil.which(gmx_callable) is None:
-        for fallback in ("gmx_mpi", "gmx"):
-            if fallback != gmx_callable and shutil.which(fallback) is not None:
-                logger.info("%s not found; falling back to %s", gmx_callable, fallback)
-                gmx_callable = fallback
-                break
+    resolved = find_gmx(requested)
+    if resolved is None:
+        raise FileNotFoundError(format_gmx_not_found_message(requested))
+    if resolved != requested and shutil.which(requested) != resolved:
+        logger.info("%s not found on PATH; using %s", requested, resolved)
 
-    cmd = gmx_callable + " " + command + " " + _kwargs_to_str(**kwargs)
-    run_env = os.environ.copy()
-    if Path(gmx_callable).name == "gmx_mpi":
-        # OpenMPI builds without SLURM PMIx abort when SLURM/PMI vars are set
-        for key in list(run_env.keys()):
-            if key.startswith(("SLURM_", "PMI_", "PMIX_", "OMPI_", "PRTE_", "I_MPI_", "HYDRA_")):
-                run_env.pop(key, None)
+    argv = [resolved, *command.split(), *_kwargs_to_str(**kwargs).split()]
+    run_env = _gmx_env(resolved)
 
     try:
-        sp.run(cmd.split(), input=clinput, text=cltext, check=True, env=run_env)
+        sp.run(argv, input=clinput, text=cltext, check=True, env=run_env)
     except sp.CalledProcessError as e:
         logger.error("GROMACS command failed with exit code %s", e.returncode)
+        if e.returncode == -signal.SIGILL:
+            logger.error(
+                "SIGILL usually indicates a CPU instruction-set (SIMD) mismatch in %s. "
+                "Load a compatible GROMACS module or specify --gmx / SM_GMX.",
+                resolved,
+            )
         raise
 
 

@@ -42,6 +42,7 @@ from smartini.lpmath import (
     wrap_to_180,
 )
 from smartini.plots import plot_internal_coordinates_overlay
+from smartini.topology import has_bonded_terms
 
 logger = logging.getLogger("smartini")
 smartini.setup_logging(level=logging.INFO)
@@ -626,10 +627,17 @@ def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _has_bonded_terms(topo: Any) -> bool:
+_has_bonded_terms = has_bonded_terms
+
+
+def _has_fittable_bonded_terms(topo: Any) -> bool:
+    """Return True if ``topo`` has any bonds, angles, or dihedrals tracked by W1.
+
+    Constraints alone have their equilibrium distance fitted in 4_boltz_inv.py
+    and are excluded from W1 tracking, so they do not need CG MD fitting cycles.
+    """
     return bool(
         getattr(topo, "bonds", None)
-        or getattr(topo, "constraints", None)
         or getattr(topo, "angles", None)
         or getattr(topo, "dihedrals", None)
     )
@@ -704,12 +712,12 @@ def run_smart_fitting(
             def save_topo_fn(topo_obj: Any, out_path: Path) -> None:
                 topo_obj.to_itp(out_file=out_path)
 
-        with open(pkl_path, "rb") as fh:
-            aa_internal = pickle.load(fh)
-
         current_topo = smartini.topology.read_itp(str(itp_path))
-        if not _has_bonded_terms(current_topo):
-            logger.info("[%s] No bonded terms to fit; marking converged.", mol_name)
+        if not _has_fittable_bonded_terms(current_topo):
+            logger.info(
+                "[%s] No fittable bonded terms (bonds/angles/dihedrals); skipping CG MD fitting and marking converged.",
+                mol_name,
+            )
             summary = {
                 "mol_id": mol_name,
                 "converged": True,
@@ -724,6 +732,9 @@ def run_smart_fitting(
             }
             _write_history(history_path, summary)
             return summary
+
+        with open(pkl_path, "rb") as fh:
+            aa_internal = pickle.load(fh)
 
         # Initial CG MD evaluation
         logger.info(

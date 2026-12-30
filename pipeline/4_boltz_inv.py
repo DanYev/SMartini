@@ -1,6 +1,7 @@
 import copy
 import logging
 import pickle
+import shutil
 import os
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ from smartini.lpmath import (
     compute_shared_dihedral_counts,
 )
 from smartini.plots import plot_internal_coordinates
+from smartini.topology import has_bonded_terms
 
 logger = logging.getLogger("smartini")
 smartini.setup_logging(level=logging.INFO)
@@ -888,6 +890,17 @@ if __name__ == "__main__":
     in_itp = mol_dir / f"{molname}_initial.itp"
     logger.info("Reading topology from %s", in_itp)
     topo = smartini.topology.read_itp(str(in_itp))
+
+    if not has_bonded_terms(topo):
+        out_itp = mol_dir / f"{molname}.itp"
+        shutil.copy2(in_itp, out_itp)
+        logger.info(
+            "Molecule '%s' has no bonded potentials; copied %s -> %s and skipping Boltzmann inversion.",
+            molname,
+            in_itp,
+            out_itp,
+        )
+        sys.exit(0)
 
     pickle_file = wdir / "internal_coords.pkl"
     aa_dir = CFG.aa_dir

@@ -1312,3 +1312,18 @@ def write_position_restraints(
     if include_end_if:
         lines.append("#endif")
     return "\n".join(lines) + "\n"
+
+
+def has_bonded_terms(topo: Any) -> bool:
+    """Return True if ``topo`` defines any bonds, constraints, angles, or dihedrals."""
+    return bool(
+        getattr(topo, "bonds", None)
+        or getattr(topo, "constraints", None)
+        or getattr(topo, "angles", None)
+        or getattr(topo, "dihedrals", None)
+    )
+
+
+def itp_has_bonded_terms(itp_path: str | Path) -> bool:
+    """Read a Martini ``.itp`` file and return whether it defines any bonded potentials."""
+    return has_bonded_terms(read_itp(str(itp_path)))

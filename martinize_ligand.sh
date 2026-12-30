@@ -44,9 +44,9 @@ echo "  SM_MD_BASE_DIR: ${SM_MD_BASE_DIR:-}" >&2
 
 nsteps=200000
 
-python pipeline/1_aa_md.py
 python pipeline/2_preprocess_ligand.py
 python pipeline/3_gen_cg_topo.py
+python pipeline/1_aa_md.py
 python pipeline/4_boltz_inv.py plot
 python pipeline/7_fit_bonded.py nsteps "$nsteps" plot
 
