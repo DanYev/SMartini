@@ -36,3 +36,11 @@ def test_generate_mappings_anp_all_beads_connected():
     for mapping in mappings:
         for bead in mapping:
             assert _bead_is_connected(bead, ha_adj), f"Disconnected bead {bead} in {mapping}"
+
+
+def test_generate_mappings_tiny_acyclic_molecules():
+    methanol = Chem.AddHs(Chem.MolFromSmiles("CO"))
+    assert partitioning.generate_mappings(methanol) == [[[0, 1]]]
+
+    methane = Chem.AddHs(Chem.MolFromSmiles("C"))
+    assert partitioning.generate_mappings(methane) == [[[0]]]

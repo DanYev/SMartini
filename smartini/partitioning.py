@@ -215,6 +215,9 @@ def split_into_fragments(molecule):
                 break
     # Add leftover atoms to existing fragments
     fragments = ring_fragments + linear_fragments
+    if not fragments and atids:
+        linear_fragments.append(sorted(atids))
+        fragments = ring_fragments + linear_fragments
     fragments_flat = flat_set(fragments)
     leftover_atoms = [a.GetIdx() for a in atoms if a.GetIdx() not in fragments_flat]
     for atom in leftover_atoms:
@@ -430,6 +433,8 @@ def map_fragment(fragment, atoms, bonds, initial_rings, dtype=np.int32):
     is_ring = any(atoms[a].IsInRing() for a in fragment)
     # ha_neis = frag_neis
     ha_neis = [[n for n in nei if n in fragment] for nei in frag_neis] # only consider neighbors in the fragment, since we will map each fragment separately and then merge the mappings.
+    if len(fragment) <= 2:
+        return [[sorted(fragment)]]
     fragment_mappings = []
     min_fragment_beads, max_fragment_beads = get_min_max_beads(fragment, atoms)
     rings_to_symmetrize = [initial_rings[i] for i in CFG.symmetrize_rings] if CFG.symmetrize_rings else []
@@ -729,7 +734,7 @@ def filter_mappings(
     # Filter out mappings with single atoms or disconnected beads
     tmp_list = []
     for mapping in mappings:
-        if single_atom_in_mapping(mapping):
+        if len(atoms) > 1 and single_atom_in_mapping(mapping):
             continue
         if not all(_bead_is_connected(bead, ha_adj) for bead in mapping):
             continue
