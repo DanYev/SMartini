@@ -175,7 +175,10 @@ def test_dry_run_does_not_create_files_or_run_subprocesses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    with patch("smartini.cli.subprocess.run") as mock_run:
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run") as mock_run,
+    ):
         rc = cli.main(["--smi", "CCO", "--dry-run"])
     assert rc == 0
     mock_run.assert_not_called()
@@ -384,6 +387,49 @@ def test_step7_converges_without_internal_coords_pkl_when_no_bonded_terms(tmp_pa
     assert (tmp_path / "fit_history.json").is_file()
 
 
+def test_step7_skips_cg_md_when_constraints_only(tmp_path: Path) -> None:
+    import importlib.util
+
+    step7_path = REPO_ROOT / "pipeline" / "7_fit_bonded.py"
+    spec = importlib.util.spec_from_file_location("test_step7_constraints_only", step7_path)
+    assert spec is not None and spec.loader is not None
+    mod7 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod7)
+
+    constraint_only_itp = """\
+[ moleculetype ]
+; name  nrexcl
+BUT     2
+
+[ atoms ]
+; id type resnr residue atom cgnr charge mass
+  1  C1   1     BUT     B1   1    0.0    72.0
+  2  C1   1     BUT     B2   2    0.0    72.0
+
+[ constraints ]
+; i j funct length
+  1 2 1     0.30
+"""
+    itp_path = tmp_path / "BUT.itp"
+    itp_path.write_text(constraint_only_itp, encoding="utf-8")
+
+    def fail_md(steps: int, dt: float | None, reuse_setup: bool) -> None:
+        raise AssertionError("CG MD should not run for constraint-only topology")
+
+    summary = mod7.run_smart_fitting(
+        wdir=tmp_path,
+        mol_dir=tmp_path,
+        cg_dir=tmp_path / "cg_md",
+        molname="BUT",
+        cg_runname="mdrun",
+        run_md_fn=fail_md,
+    )
+    assert summary["converged"] is True
+    assert summary["cycles_run"] == 0
+    assert summary["best_max_w1"] == 0.0
+    assert (tmp_path / "fit_history.json").is_file()
+
+
 def test_config_aa_md_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_sm_env(monkeypatch)
     monkeypatch.setenv("SM_AA_TOTAL_STEPS", "50000")
@@ -422,6 +468,8 @@ def test_test_mode_sets_aa_env_and_cg_nsteps(tmp_path: Path) -> None:
     assert env["SM_AA_LOG_NOUT"] == "5000"
     assert "nsteps" in calls[4][0]
     assert calls[4][0][calls[4][0].index("nsteps") + 1] == "100000"
+    assert "w1_tol" in calls[4][0]
+    assert calls[4][0][calls[4][0].index("w1_tol") + 1] == "0.1"
 
 
 def test_test_mode_respects_explicit_nsteps(tmp_path: Path) -> None:
@@ -452,13 +500,17 @@ def test_test_mode_dry_run_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    with patch("smartini.cli.subprocess.run") as mock_run:
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run") as mock_run,
+    ):
         rc = cli.main(["--smi", "CCO", "--test", "--dry-run"])
     assert rc == 0
     mock_run.assert_not_called()
     out = capsys.readouterr().out
-    assert "test (100 ps AA MD, 1 ns CG MD)" in out
+    assert "test (100 ps AA MD, 1 ns CG MD, W1 tol 0.1)" in out
     assert "nsteps 100000" in out
+    assert "w1_tol 0.1" in out
 
 
 def test_config_sm_gmx_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -500,6 +552,28 @@ def test_find_gmx_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert "module load gromacs" in msg
     assert "GMXRC" in msg
     assert "--gmx" in msg
+
+
+def test_find_gmx_skips_unusable_binary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_sm_env(monkeypatch)
+    monkeypatch.setenv("PATH", "")
+
+    dir_bad = tmp_path / "bad_bin"
+    dir_bad.mkdir(parents=True, exist_ok=True)
+    exe_bad = dir_bad / "gmx"
+    exe_bad.write_text("#!/bin/sh\nexit 132\n", encoding="utf-8")
+    exe_bad.chmod(0o755)
+
+    dir_good = tmp_path / "good_bin"
+    dir_good.mkdir(parents=True, exist_ok=True)
+    exe_good = dir_good / "gmx_mpi"
+    exe_good.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    exe_good.chmod(0o755)
+
+    assert find_gmx("gmx", search_dirs=[dir_bad, dir_good]) == str(exe_good.resolve())
+    assert find_gmx("gmx", search_dirs=[dir_bad]) is None
 
 
 def test_main_fails_fast_when_gmx_missing_for_bonded_molecule(
@@ -573,3 +647,12 @@ def test_main_passes_gmx_override_to_env(tmp_path: Path) -> None:
 
     assert rc == 0
     assert seen_env[0]["SM_GMX"] == "/custom/bin/gmx_mpi"
+
+
+def test_setup_logging_silences_mdanalysis_noise() -> None:
+    import logging
+    import smartini
+
+    smartini.setup_logging(level=logging.INFO)
+    assert logging.getLogger("MDAnalysis").level == logging.WARNING
+    assert logging.getLogger("MDAnalysis.topology.PDBParser").getEffectiveLevel() == logging.WARNING

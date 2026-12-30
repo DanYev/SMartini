@@ -37,6 +37,7 @@ TEST_AA_TOTAL_STEPS = 50_000  # 100 ps at 2 fs
 TEST_AA_TRJ_NOUT = 500        # 1 ps/frame -> 100 frames
 TEST_AA_LOG_NOUT = 5_000      # 10 ps/log
 TEST_CG_NSTEPS = 100_000      # 1 ns at 10 fs
+TEST_FIT_W1_TOL = 0.1         # Relaxed W1 convergence threshold
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -113,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--test",
         action="store_true",
-        help="Quick test mode: 100 ps AA MD (50,000 steps) and 1 ns CG MD (100,000 steps)",
+        help="Quick test mode: 100 ps AA MD (50,000 steps), 1 ns CG MD (100,000 steps), and W1 tol 0.1",
     )
     parser.add_argument(
         "--no-plot",
@@ -183,6 +184,7 @@ def build_pipeline_commands(
     pipeline_dir: Path,
     plot: bool = True,
     nsteps: Optional[int] = None,
+    w1_tol: Optional[float] = None,
 ) -> list[list[str]]:
     """Return the ordered pipeline script commands matching ``martinize_ligand.sh``."""
     pipeline_dir = Path(pipeline_dir)
@@ -197,6 +199,8 @@ def build_pipeline_commands(
     step7 = [py, str(pipeline_dir / "7_fit_bonded.py")]
     if nsteps is not None:
         step7.extend(["nsteps", str(int(nsteps))])
+    if w1_tol is not None:
+        step7.extend(["w1_tol", str(float(w1_tol))])
     if plot:
         step7.append("plot")
 
@@ -283,6 +287,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         REPO_ROOT / "pipeline",
         plot=not args.no_plot,
         nsteps=effective_nsteps,
+        w1_tol=TEST_FIT_W1_TOL if args.test else None,
     )
 
     if args.dry_run:
@@ -290,7 +295,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         print(f"Molecule : {molname}")
         print(f"Out dir  : {out_dir}")
         if args.test:
-            print("Mode     : test (100 ps AA MD, 1 ns CG MD)")
+            print("Mode     : test (100 ps AA MD, 1 ns CG MD, W1 tol 0.1)")
         print(
             f"GROMACS  : {resolved_gmx or 'NOT FOUND (required if molecule has bonded terms)'}"
         )

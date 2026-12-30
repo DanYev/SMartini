@@ -1,5 +1,6 @@
 import logging
 import os
+import warnings
 
 
 def setup_logging(level=logging.INFO, force=False):
@@ -17,6 +18,12 @@ def setup_logging(level=logging.INFO, force=False):
                 )
         else:
                 root_logger.setLevel(level)
+        logging.getLogger("MDAnalysis").setLevel(logging.WARNING)
+        warnings.filterwarnings(
+                "ignore",
+                category=UserWarning,
+                module=r"^MDAnalysis\.",
+        )
 
 try:
     from smartini import nonbonded, solver, topology

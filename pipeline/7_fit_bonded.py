@@ -630,6 +630,19 @@ def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
 _has_bonded_terms = has_bonded_terms
 
 
+def _has_fittable_bonded_terms(topo: Any) -> bool:
+    """Return True if ``topo`` has any bonds, angles, or dihedrals tracked by W1.
+
+    Constraints alone have their equilibrium distance fitted in 4_boltz_inv.py
+    and are excluded from W1 tracking, so they do not need CG MD fitting cycles.
+    """
+    return bool(
+        getattr(topo, "bonds", None)
+        or getattr(topo, "angles", None)
+        or getattr(topo, "dihedrals", None)
+    )
+
+
 def run_smart_fitting(
     nsteps: Optional[int] = None,
     max_cycles: Optional[int] = None,
@@ -700,8 +713,11 @@ def run_smart_fitting(
                 topo_obj.to_itp(out_file=out_path)
 
         current_topo = smartini.topology.read_itp(str(itp_path))
-        if not _has_bonded_terms(current_topo):
-            logger.info("[%s] No bonded terms to fit; marking converged.", mol_name)
+        if not _has_fittable_bonded_terms(current_topo):
+            logger.info(
+                "[%s] No fittable bonded terms (bonds/angles/dihedrals); skipping CG MD fitting and marking converged.",
+                mol_name,
+            )
             summary = {
                 "mol_id": mol_name,
                 "converged": True,
