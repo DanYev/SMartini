@@ -21,6 +21,7 @@ aa*.png
 !doc/fig_runtime_scaling.png
 !doc/preprint.pdf
 !doc/suppinfo.pdf
+!doc/bonded_distributions.pdf
 
 # ---- Python ----
 __pycache__/
