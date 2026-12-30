@@ -11,10 +11,12 @@ Configuration is layered, lowest priority first:
 Expected inputs by default:
 - Required SDF: <systems_dir>/<MOLNAME>/<MOLNAME>.sdf
 
-Set ``SM_MOLNAME`` to choose the molecule name. Set ``md_base_dir`` (or
-``SM_MD_BASE_DIR``) to mirror heavy MD directories (``aa_md/``, ``cg_md/``)
-under an alternate base path (e.g. ``/scratch/<user>/smartini``) while keeping
-lightweight inputs, topologies, and caches inside ``systems_dir``.
+Set ``SM_MOLNAME`` to choose the molecule name, ``SM_WDIR`` to override the
+molecule working directory directly, and ``SM_SMILES`` to supply a SMILES
+string via the environment. Set ``md_base_dir`` (or ``SM_MD_BASE_DIR``) to
+mirror heavy MD directories (``aa_md/``, ``cg_md/``) under an alternate base
+path (e.g. ``/scratch/<user>/smartini``) while keeping lightweight inputs,
+topologies, and caches inside ``systems_dir`` (or ``SM_WDIR``).
 """
 
 from __future__ import annotations
@@ -185,6 +187,9 @@ def _base_config_path() -> Path:
 
 
 def _default_config_path(base_cfg: SMConfig) -> Path:
+    env_wdir = normalize_optional_path(os.environ.get("SM_WDIR"))
+    if env_wdir is not None:
+        return env_wdir / "config.yml"
     molname = os.environ.get("SM_MOLNAME", base_cfg.molname)
     return base_cfg.systems_dir / molname / "config.yml"
 
@@ -225,8 +230,8 @@ def _apply_overrides(cfg: SMConfig, overrides: dict[str, Any]) -> SMConfig:
     return cfg
 
 
-def _refresh_paths(cfg: SMConfig) -> SMConfig:
-    cfg.wdir = cfg.systems_dir / cfg.molname
+def _refresh_paths(cfg: SMConfig, wdir_override: Optional[Path] = None) -> SMConfig:
+    cfg.wdir = wdir_override if wdir_override is not None else (cfg.systems_dir / cfg.molname)
     cfg.mol_dir = cfg.wdir
     cfg.md_wdir = resolve_md_dir(cfg.wdir, cfg.md_base_dir)
     cfg.aa_dir = cfg.md_wdir / cfg.aa_sysname
@@ -267,7 +272,24 @@ def load_config() -> SMConfig:
         raw_step = os.environ["SM_BEAD_GNN_MAX_STEP"].strip()
         cfg.bead_gnn_max_step = int(raw_step) if raw_step else None
 
-    cfg = _refresh_paths(cfg)
+    # 7. Optional environment override for molecule SMILES and working directory.
+    if "SM_SMILES" in os.environ:
+        raw_smi = os.environ["SM_SMILES"].strip()
+        cfg.smiles = raw_smi or None
+
+    # 8. Optional environment overrides for AA MD duration / output frequency.
+    for env_key, attr in (
+        ("SM_AA_TOTAL_STEPS", "aa_total_steps"),
+        ("SM_AA_TRJ_NOUT", "aa_trj_nout"),
+        ("SM_AA_LOG_NOUT", "aa_log_nout"),
+    ):
+        if env_key in os.environ:
+            raw_val = os.environ[env_key].strip()
+            if raw_val:
+                setattr(cfg, attr, int(raw_val))
+
+    env_wdir = normalize_optional_path(os.environ.get("SM_WDIR"))
+    cfg = _refresh_paths(cfg, wdir_override=env_wdir)
     return cfg
 
 

@@ -53,6 +53,9 @@ dev = [
     "pytest-cov>=5.0.0",
 ]
 
+[project.scripts]
+smartini = "smartini.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/DanYev/SMartini"
 
