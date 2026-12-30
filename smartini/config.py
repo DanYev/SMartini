@@ -288,6 +288,12 @@ def load_config() -> SMConfig:
             if raw_val:
                 setattr(cfg, attr, int(raw_val))
 
+    # 9. Optional environment override for GROMACS executable.
+    if "SM_GMX" in os.environ:
+        raw_gmx = os.environ["SM_GMX"].strip()
+        if raw_gmx:
+            cfg.gmx_callable = raw_gmx
+
     env_wdir = normalize_optional_path(os.environ.get("SM_WDIR"))
     cfg = _refresh_paths(cfg, wdir_override=env_wdir)
     return cfg

@@ -29,6 +29,7 @@ import smartini
 from smartini.config import REPO_ROOT
 from smartini.io import generate_sdf_from_smiles
 from smartini.topology import itp_has_bonded_terms
+from smartini.utils import find_gmx, format_gmx_not_found_message
 
 logger = logging.getLogger("smartini.cli")
 
@@ -101,6 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="MODEL",
         help="Optional GNN bead optimizer override (sets SM_BEAD_GNN_MODEL)",
+    )
+    parser.add_argument(
+        "--gmx",
+        dest="gmx",
+        default=None,
+        metavar="PATH_OR_NAME",
+        help="GROMACS executable name or path (sets SM_GMX)",
     )
     parser.add_argument(
         "--test",
@@ -208,6 +216,7 @@ def build_pipeline_env(
     config: Optional[str] = None,
     md_base_dir: Optional[str] = None,
     gnn: Optional[str] = None,
+    gmx: Optional[str] = None,
     test_mode: bool = False,
     base_env: Optional[Mapping[str, str]] = None,
 ) -> dict[str, str]:
@@ -227,6 +236,8 @@ def build_pipeline_env(
         env["SM_MD_BASE_DIR"] = str(md_base_dir)
     if gnn is not None:
         env["SM_BEAD_GNN_MODEL"] = gnn
+    if gmx is not None:
+        env["SM_GMX"] = gmx
     if test_mode:
         env["SM_AA_TOTAL_STEPS"] = str(TEST_AA_TOTAL_STEPS)
         env["SM_AA_TRJ_NOUT"] = str(TEST_AA_TRJ_NOUT)
@@ -260,6 +271,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         config=args.config,
         md_base_dir=args.md_base_dir,
         gnn=args.gnn,
+        gmx=args.gmx,
         test_mode=args.test,
     )
     effective_nsteps = (
@@ -274,10 +286,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
     )
 
     if args.dry_run:
+        resolved_gmx = find_gmx(args.gmx)
         print(f"Molecule : {molname}")
         print(f"Out dir  : {out_dir}")
         if args.test:
             print("Mode     : test (100 ps AA MD, 1 ns CG MD)")
+        print(
+            f"GROMACS  : {resolved_gmx or 'NOT FOUND (required if molecule has bonded terms)'}"
+        )
         if args.smiles is not None:
             print(f"Input    : SMILES ({args.smiles})")
         else:
@@ -313,6 +329,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
                     final_itp,
                 )
                 return 0
+            resolved_gmx = find_gmx(args.gmx)
+            if resolved_gmx is None:
+                logger.error("%s", format_gmx_not_found_message(args.gmx or "gmx"))
+                return 1
+            logger.info("Using GROMACS executable: %s", resolved_gmx)
+            env["SM_GMX"] = resolved_gmx
 
     logger.info("Pipeline completed successfully for %s in %s", molname, out_dir)
     return 0

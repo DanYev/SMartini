@@ -18,6 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 from smartini import cli
 from smartini.config import load_config as load_sm_config
 from smartini.topology import Topology, has_bonded_terms, itp_has_bonded_terms
+from smartini.utils import find_gmx, format_gmx_not_found_message
 
 
 _ONE_BEAD_ITP = """\
@@ -59,6 +60,10 @@ def _clear_sm_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "SM_AA_TOTAL_STEPS",
         "SM_AA_TRJ_NOUT",
         "SM_AA_LOG_NOUT",
+        "SM_GMX",
+        "GMXBIN",
+        "GMXPREFIX",
+        "GROMACS_HOME",
     ):
         monkeypatch.delenv(key, raising=False)
 
@@ -206,7 +211,10 @@ def test_main_runs_pipeline_with_expected_commands_and_env(
         calls.append((cmd, env))
         return SimpleNamespace(returncode=0)
 
-    with patch("smartini.cli.subprocess.run", side_effect=fake_run):
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
         rc = cli.main(
             [
                 "--sdf",
@@ -335,7 +343,10 @@ def test_main_runs_all_steps_when_bonded_terms_exist(tmp_path: Path) -> None:
             (out_dir / "BUT_initial.itp").write_text(_TWO_BEAD_ITP, encoding="utf-8")
         return SimpleNamespace(returncode=0)
 
-    with patch("smartini.cli.subprocess.run", side_effect=fake_run):
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
         rc = cli.main(["--sdf", str(sdf_src), "-n", "BUT", "-o", str(out_dir)])
 
     assert rc == 0
@@ -397,7 +408,10 @@ def test_test_mode_sets_aa_env_and_cg_nsteps(tmp_path: Path) -> None:
             (out_dir / "BUT_initial.itp").write_text(_TWO_BEAD_ITP, encoding="utf-8")
         return SimpleNamespace(returncode=0)
 
-    with patch("smartini.cli.subprocess.run", side_effect=fake_run):
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
         rc = cli.main(["--sdf", str(sdf_src), "-n", "BUT", "-o", str(out_dir), "--test"])
 
     assert rc == 0
@@ -422,7 +436,10 @@ def test_test_mode_respects_explicit_nsteps(tmp_path: Path) -> None:
             (out_dir / "BUT_initial.itp").write_text(_TWO_BEAD_ITP, encoding="utf-8")
         return SimpleNamespace(returncode=0)
 
-    with patch("smartini.cli.subprocess.run", side_effect=fake_run):
+    with (
+        patch("smartini.cli.find_gmx", return_value="/usr/bin/gmx"),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
         rc = cli.main(
             ["--sdf", str(sdf_src), "-n", "BUT", "-o", str(out_dir), "--test", "--nsteps", "25000"]
         )
@@ -442,3 +459,117 @@ def test_test_mode_dry_run_output(
     out = capsys.readouterr().out
     assert "test (100 ps AA MD, 1 ns CG MD)" in out
     assert "nsteps 100000" in out
+
+
+def test_config_sm_gmx_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_sm_env(monkeypatch)
+    monkeypatch.setenv("SM_GMX", "/opt/gmx/bin/gmx_mpi")
+    cfg = load_sm_config()
+    assert cfg.gmx_callable == "/opt/gmx/bin/gmx_mpi"
+
+
+def test_find_gmx_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_sm_env(monkeypatch)
+    monkeypatch.setenv("PATH", "")
+
+    def _make_exe(path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    # Nothing found when search dirs are empty
+    assert find_gmx("gmx", search_dirs=[]) is None
+
+    # Found in explicit search_dirs (gmx_mpi fallback)
+    dir_mpi = tmp_path / "mpi_bin"
+    exe_mpi = _make_exe(dir_mpi / "gmx_mpi")
+    assert find_gmx("gmx", search_dirs=[dir_mpi]) == str(exe_mpi.resolve())
+
+    # Explicit path wins
+    custom = _make_exe(tmp_path / "custom" / "my_gmx")
+    assert find_gmx(str(custom), search_dirs=[dir_mpi]) == str(custom.resolve())
+
+    # GMXBIN env var discovery (takes precedence over system install dirs)
+    gmxbin = tmp_path / "env_gmx_bin"
+    exe_env = _make_exe(gmxbin / "gmx")
+    monkeypatch.setenv("GMXBIN", str(gmxbin))
+    assert find_gmx("gmx") == str(exe_env.resolve())
+
+    msg = format_gmx_not_found_message("gmx")
+    assert "module load gromacs" in msg
+    assert "GMXRC" in msg
+    assert "--gmx" in msg
+
+
+def test_main_fails_fast_when_gmx_missing_for_bonded_molecule(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sdf_src = tmp_path / "but.sdf"
+    sdf_src.write_text("DUMMY SDF\n", encoding="utf-8")
+    out_dir = tmp_path / "runs" / "BUT"
+    calls: list[str] = []
+
+    def fake_run(cmd: list[str], env: dict[str, str], check: bool = False):
+        name = Path(cmd[1]).name
+        calls.append(name)
+        if name == "3_gen_cg_topo.py":
+            (out_dir / "BUT_initial.itp").write_text(_TWO_BEAD_ITP, encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    with (
+        patch("smartini.cli.find_gmx", return_value=None),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
+        rc = cli.main(["--sdf", str(sdf_src), "-n", "BUT", "-o", str(out_dir)])
+
+    assert rc == 1
+    assert calls == ["2_preprocess_ligand.py", "3_gen_cg_topo.py"]
+    assert "module load gromacs" in caplog.text
+
+
+def test_main_succeeds_without_gmx_when_no_bonded_terms(tmp_path: Path) -> None:
+    sdf_src = tmp_path / "eth.sdf"
+    sdf_src.write_text("DUMMY SDF\n", encoding="utf-8")
+    out_dir = tmp_path / "runs" / "ETH"
+    calls: list[str] = []
+
+    def fake_run(cmd: list[str], env: dict[str, str], check: bool = False):
+        name = Path(cmd[1]).name
+        calls.append(name)
+        if name == "3_gen_cg_topo.py":
+            (out_dir / "ETH_initial.itp").write_text(_ONE_BEAD_ITP, encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    with (
+        patch("smartini.cli.find_gmx", return_value=None),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
+        rc = cli.main(["--sdf", str(sdf_src), "-n", "ETH", "-o", str(out_dir)])
+
+    assert rc == 0
+    assert calls == ["2_preprocess_ligand.py", "3_gen_cg_topo.py"]
+
+
+def test_main_passes_gmx_override_to_env(tmp_path: Path) -> None:
+    sdf_src = tmp_path / "but.sdf"
+    sdf_src.write_text("DUMMY SDF\n", encoding="utf-8")
+    out_dir = tmp_path / "runs" / "BUT"
+    seen_env: list[dict[str, str]] = []
+
+    def fake_run(cmd: list[str], env: dict[str, str], check: bool = False):
+        seen_env.append(dict(env))
+        if Path(cmd[1]).name == "3_gen_cg_topo.py":
+            (out_dir / "BUT_initial.itp").write_text(_TWO_BEAD_ITP, encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    with (
+        patch("smartini.cli.find_gmx", return_value="/custom/bin/gmx_mpi"),
+        patch("smartini.cli.subprocess.run", side_effect=fake_run),
+    ):
+        rc = cli.main(
+            ["--sdf", str(sdf_src), "-n", "BUT", "-o", str(out_dir), "--gmx", "/custom/bin/gmx_mpi"]
+        )
+
+    assert rc == 0
+    assert seen_env[0]["SM_GMX"] == "/custom/bin/gmx_mpi"
