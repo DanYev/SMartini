@@ -10,7 +10,7 @@ SMartini
 
 ## What is SMartini?
 
-A pipeline for generating and iteratively refining Martini 3 small-molecule topologies from an atomistic structure (`.sdf`) or SMILES string.
+An automated CLI pipeline for generating and iteratively refining Martini 3 small-molecule topologies from an atomistic structure (`.sdf`) or SMILES string.
 
 - **Bonded parameters:** AA→CG fitting via atomistic reference MD, Boltzmann inversion, CG MD, and iterative updates based on AA-vs-CG distribution mismatch.
 - **Non-bonded parameters (bead types):** Initial assignment based on AutoMartini M3, refined by a hierarchical AA→CG graph neural network (GNN) to improve experimental octanol–water ΔG agreement.
